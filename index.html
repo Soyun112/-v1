@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 과제 배분 대시보드 | Quota Lab</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-8.5 9L12 17l8.5-5m-17 4L12 21l8.5-5"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></symbol>
+<symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3 7 1.5 1.5L7 5.5M10 7h10M3 13l1.5 1.5L7 11.5M10 13h10M4 19h3m3 0h10"/></symbol>
+<symbol id="i-assign" viewBox="0 0 24 24"><rect x="3" y="9" width="5" height="6" rx="1.3"/><rect x="16" y="3" width="5" height="6" rx="1.3"/><rect x="16" y="15" width="5" height="6" rx="1.3"/><path d="M8 12h4m0 0V6h4m-4 6v6h4"/></symbol>
+<symbol id="i-unassigned" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.5v5m0 3v.2"/></symbol>
+<symbol id="i-plans" viewBox="0 0 24 24"><path d="M4 20V9h4v11zm6.5 0V4h4v16zm6.5 0V12h4v8z"/></symbol>
+<symbol id="i-verify" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-3.3 8-8 10-4.7-2-8-5-8-10V6l8-3Z"/><path d="m8.5 11.7 2.5 2.5 4.6-5"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4M4 14v5a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-5"/></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="13" rx="2"/><path d="M8 21h8m-4-3.5V21"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 4.5C7 3.7 9.5 4.1 12 6c2.5-1.9 5-2.3 8-1.5v14c-3-.8-5.5-.4-8 1.5-2.5-1.9-5-2.3-8-1.5Zm8 1.5v14"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4.5 4.5V21H6Zm8 0v5h4.5M9.5 12h5.5m-5.5 4h5.5"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1.1"/><path d="M9 3v2.5M15 3v2.5M9 18.5V21m6-2.5V21M3 9h2.5M3 15h2.5m13-6H21m-2.5 6H21"/></symbol>
+  <symbol id="i-tray" viewBox="0 0 24 24"><path d="m3 14 3.7-9h10.6l3.7 9v5.5H3Zm0 0h5l2 3h4l2-3h5"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 3.5h14V16l-4.5 4.5H5ZM14.5 20.5V16H19M8.5 8h7m-7 4H14"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3 16V6a2 2 0 0 1 2-2h5l2.5 3H19a2 2 0 0 1 2 2v1"/><path d="M5.7 10H21l-2.4 9H4l-1-1.5Z"/></symbol>
+</svg>
+<div class="app-shell">
+  <aside class="sidebar" aria-label="대시보드 메뉴">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 38 38" aria-hidden="true">
+          <path d="m3 24 16-9 16 9-16 9z" fill="#f3ad77"/>
+          <path d="m3 18 16-9 16 9-16 9z" fill="#143d33"/>
+          <path d="m3 17 16-9 16 9-16 9z" fill="#b8d69d"/>
+          <path d="m3 11 16-9 16 9-16 9z" fill="#143d33"/>
+          <path d="m3 10 16-9 16 9-16 9z" fill="#eef1cb"/>
+        </svg>
+      <span>Quota Lab</span>
+    </div>
+    <div class="tabs" role="tablist" aria-label="결과 화면" aria-orientation="vertical">
+        <span class="nav-label" aria-hidden="true">작업 공간</span>
+        <button type="button" role="tab" id="tab-status" aria-controls="panel-status" aria-selected="true" tabindex="0">
+          <svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg><span>현재 상태</span>
+        </button>
+        <button type="button" role="tab" id="tab-tasks" aria-controls="panel-tasks" aria-selected="false" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg><span>작업 목록</span>
+        </button>
+        <button type="button" role="tab" id="tab-assign" aria-controls="panel-assign" aria-selected="false" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-assign"></use></svg><span>배분 결과</span>
+        </button>
+        <button type="button" role="tab" id="tab-unassigned" aria-controls="panel-unassigned" aria-selected="false" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-unassigned"></use></svg><span>처리하지 못한 작업</span>
+        </button>
+        <span class="nav-label" aria-hidden="true">분석</span>
+        <button type="button" role="tab" id="tab-plans" aria-controls="panel-plans" aria-selected="false" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-plans"></use></svg><span>구독 비교</span>
+        </button>
+        <button type="button" role="tab" id="tab-verify" aria-controls="panel-verify" aria-selected="false" tabindex="-1">
+          <svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg><span>검증</span>
+        </button>
+    </div>
+    <div class="local-mode"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>로컬 파일 모드</div>
+  </aside>
+
+  <main class="workspace">
+    <div class="workbench">
+      <header class="cover">
+        <div class="cover-copy">
+          <h1>AI 과제 배분 <span>대시보드</span></h1>
+          <p>AI별 남은 사용 한도와 과제 배분 결과를 살펴보고,<br class="wide-break"> 구독 조합별 비용과 완료 가치를 비교하세요.</p>
+        </div>
+        <div class="console-art" aria-hidden="true"></div>
+      </header>
+      <section class="upload" aria-labelledby="upload-title">
+        <span class="upload-mark"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg></span>
+        <div class="upload-copy">
+          <h2 id="upload-title">결과 CSV 불러오기</h2>
+          <p id="file-status" aria-live="polite">C 프로그램이 저장한 CSV 파일을 여러 개 선택할 수 있습니다.</p>
+        </div>
+        <label class="file-button">
+          <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg>파일 선택
+          <input type="file" id="csv-files" accept=".csv,text/csv" multiple aria-label="CSV 파일 선택" aria-describedby="file-status">
+        </label>
+      </section>
+    </div>
+
+    <section class="panel" role="tabpanel" id="panel-status" aria-labelledby="tab-status" tabindex="0">
+      <h2 class="panel-title">현재 상태</h2>
+      <div class="overview">
+        <article class="card status-card">
+          <header class="card-head">
+            <h3><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>AI별 구독 및 사용 한도</h3>
+            <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>ai.csv</code></span>
+          </header>
+          <div id="status-content">
+            <div class="empty status-empty">
+              <svg class="archive-art" viewBox="0 0 120 84" aria-hidden="true">
+                <ellipse cx="61" cy="73" rx="43" ry="5" fill="#e5e8dd"/>
+                <g stroke="#63806d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m17 50 10-22h26l6 6h35l9 18-6 17H24Z" fill="#d4dfbf"/>
+                  <g transform="rotate(7 68 35)">
+                    <rect x="43" y="13" width="45" height="43" rx="3" fill="#e6e8cf"/>
+                    <path d="M55 12V8h14l4 5" fill="#f4bd8f"/>
+                  </g>
+                  <g transform="rotate(-5 52 38)">
+                    <rect x="33" y="19" width="46" height="40" rx="3" fill="#fffcf2"/>
+                    <path d="M41 28h24m-24 6h17" stroke="#b0bba3"/>
+                  </g>
+                  <path d="M17 47h26l5 7h23l5-7h27l-5 20a4 4 0 0 1-4 3H26a4 4 0 0 1-4-3Z" fill="#d5e1c5"/>
+                  <path d="M51 61h17"/>
+                </g>
+              </svg>
+              <p>데이터 없음</p>
+            </div>
+          </div>
+        </article>
+        <aside class="card file-index" aria-labelledby="files-heading">
+          <header class="card-head"><h3 id="files-heading"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>CSV 파일 안내</h3></header>
+          <div class="file-groups">
+            <section aria-labelledby="input-files-heading">
+              <h4 id="input-files-heading">입력 파일</h4>
+              <dl class="file-list">
+                <div><dt><code>ai.csv</code></dt><dd>AI 상태</dd></div>
+                <div><dt><code>tasks.csv</code></dt><dd>작업 목록</dd></div>
+              </dl>
+            </section>
+            <section aria-labelledby="result-files-heading">
+              <h4 id="result-files-heading">결과 파일</h4>
+              <dl class="file-list">
+                <div><dt><code>result_assign.csv</code></dt><dd>배분 결과</dd></div>
+                <div><dt><code>result_unassigned.csv</code></dt><dd>미처리 작업</dd></div>
+                <div><dt><code>result_plans.csv</code></dt><dd>구독 비교</dd></div>
+                <div><dt><code>result_verify.csv</code></dt><dd>검증</dd></div>
+              </dl>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </section>
+    
+    <section class="panel" role="tabpanel" id="panel-tasks" aria-labelledby="tab-tasks" tabindex="0" hidden>
+      <h2 class="panel-title">작업 목록</h2>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>과제 작업 목록</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>tasks.csv</code></span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="과제 작업 목록 표" tabindex="0">
+          <table aria-label="과제 작업 목록">
+            <thead>
+              <tr>
+                <th scope="col">작업명</th>
+                <th scope="col">과목</th>
+                <th scope="col">유형</th>
+                <th scope="col">단위 수</th>
+                <th scope="col">가치(1~5)</th>
+                <th scope="col">마감</th>
+                <th scope="col">마감 임박 여부</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
+          <p>데이터 없음</p>
+        </div>
+      </article>
+    </section>
+    
+    <section class="panel" role="tabpanel" id="panel-assign" aria-labelledby="tab-assign" tabindex="0" hidden>
+      <h2 class="panel-title">배분 결과</h2>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-assign"></use></svg>AI별 작업 배분</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_assign.csv</code></span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="AI별 작업 배분 표" tabindex="0">
+          <table aria-label="AI별 작업 배분">
+            <thead>
+              <tr>
+                <th scope="col">작업명</th>
+                <th scope="col">배정 AI</th>
+                <th scope="col">배분 단위</th>
+                <th scope="col">배분 후 세션 잔여</th>
+                <th scope="col">배분 후 주간 잔여</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
+          <p>데이터 없음</p>
+        </div>
+      </article>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-plans"></use></svg>AI별 한도 배분 전/후 비교</h3>
+        </header>
+        <div id="quota-comparison">
+          <div class="empty">
+            <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-plans"></use></svg></span>
+            <p>데이터 없음</p>
+          </div>
+        </div>
+      </article>
+    </section>
+    
+    <section class="panel" role="tabpanel" id="panel-unassigned" aria-labelledby="tab-unassigned" tabindex="0" hidden>
+      <h2 class="panel-title">처리하지 못한 작업</h2>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-unassigned"></use></svg>미처리 작업 목록</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_unassigned.csv</code></span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="미처리 작업 목록 표" tabindex="0">
+          <table aria-label="미처리 작업 목록">
+            <thead>
+              <tr>
+                <th scope="col">작업명</th>
+                <th scope="col">남은 단위</th>
+                <th scope="col">이유</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
+          <p>데이터 없음</p>
+        </div>
+      </article>
+    </section>
+    
+    <section class="panel" role="tabpanel" id="panel-plans" aria-labelledby="tab-plans" tabindex="0" hidden>
+      <h2 class="panel-title">구독 비교</h2>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>추천 조합 요약</h3>
+        </header>
+        <dl class="metrics">
+          <div><dt>조합 구성</dt><dd>데이터 없음</dd></div>
+          <div><dt>월 구독료</dt><dd>데이터 없음</dd></div>
+          <div><dt>완료 가치</dt><dd>데이터 없음</dd></div>
+          <div><dt>현재 대비 절감액 또는 추가 비용</dt><dd>데이터 없음</dd></div>
+        </dl>
+      </article>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-plans"></use></svg>전체 조합 비교</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_plans.csv</code></span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="전체 조합 비교 표" tabindex="0">
+          <table aria-label="전체 조합 비교">
+            <thead>
+              <tr>
+                <th scope="col">조합</th>
+                <th scope="col">월 구독료 합계</th>
+                <th scope="col">완료 가치</th>
+                <th scope="col">처리하지 못한 작업 수</th>
+                <th scope="col">현재 대비 차액</th>
+                <th scope="col">추천 여부</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
+          <p>데이터 없음</p>
+        </div>
+      </article>
+    </section>
+    
+    <section class="panel" role="tabpanel" id="panel-verify" aria-labelledby="tab-verify" tabindex="0" hidden>
+      <h2 class="panel-title">검증</h2>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg>검증 요약</h3>
+        </header>
+        <dl class="metrics">
+          <div><dt>테스트 입력 수</dt><dd>데이터 없음</dd></div>
+          <div><dt>그리디와 완전 탐색 일치율</dt><dd>데이터 없음</dd></div>
+          <div><dt>평균 달성률</dt><dd>데이터 없음</dd></div>
+        </dl>
+      </article>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>테스트별 결과</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_verify.csv</code></span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="테스트별 결과 표" tabindex="0">
+          <table aria-label="테스트별 결과">
+            <thead>
+              <tr>
+                <th scope="col">테스트 번호</th>
+                <th scope="col">그리디 결과</th>
+                <th scope="col">완전 탐색 결과</th>
+                <th scope="col">달성률</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
+          <p>데이터 없음</p>
+        </div>
+      </article>
+      <article class="card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>반례 설명</h3>
+        </header>
+        <div id="counterexample">
+          <div class="empty">
+            <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg></span>
+            <p>데이터 없음</p>
+          </div>
+        </div>
+      </article>
+    </section>
+  </main>
+</div>
+
+<template id="ai-card-template">
+  <article class="ai-card">
+    <h4 data-field="이름"><span class="field-value"></span><span class="unknown" hidden>알 수 없음</span></h4>
+    <dl>
+      <div>
+        <dt>플랜</dt>
+        <dd data-field="플랜">
+          <span class="field-value"></span>
+          <span class="unknown" hidden>알 수 없음</span>
+        </dd>
+      </div>
+      <div>
+        <dt>월 구독료</dt>
+        <dd data-field="월구독료">
+          <span class="field-value"></span>
+          <span class="unknown" hidden>알 수 없음</span>
+        </dd>
+      </div>
+      <div>
+        <dt>세션 잔여 한도</dt>
+        <dd data-field="세션잔여">
+          <span class="field-value"></span>
+          <meter min="0" max="100" aria-label="세션 잔여 한도" hidden></meter>
+          <span class="unknown" hidden>알 수 없음</span>
+        </dd>
+      </div>
+      <div>
+        <dt>주간 잔여 한도</dt>
+        <dd data-field="주간잔여">
+          <span class="field-value"></span>
+          <meter min="0" max="100" aria-label="주간 잔여 한도" hidden></meter>
+          <span class="unknown" hidden>알 수 없음</span>
+        </dd>
+      </div>
+      <div>
+        <dt>세션 재설정 시각</dt>
+        <dd data-field="세션재설정">
+          <span class="field-value"></span>
+          <span class="unknown" hidden>알 수 없음</span>
+        </dd>
+      </div>
+      <div>
+        <dt>주간 재설정 시각</dt>
+        <dd data-field="주간재설정">
+          <span class="field-value"></span>
+          <span class="unknown" hidden>알 수 없음</span>
+        </dd>
+      </div>
+    </dl>
+  </article>
+</template>
+</body>
+</html>
