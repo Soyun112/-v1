@@ -1,0 +1,6 @@
+type_id,type_code,name,unit
+1,research,자료조사,주제 1개
+2,summary,요약,문서 1개
+3,doc,보고서 작성,1쪽
+4,code,코드 작성,함수 1개
+5,ppt,발표자료,슬라이드 5장

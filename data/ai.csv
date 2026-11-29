@@ -1,0 +1,10 @@
+﻿ai_id,service,plan,model,measure_type,unit,short_limit,short_left,short_window,short_reset,long_limit,long_left,long_window,long_reset,note
+claude_paid,Claude,Pro,claude-opus,usage_percent,%,100,40,5h,2026-12-01 18:00,100,70,weekly,2026-12-07 00:00,테스트용 임시값
+claude_free,Claude,Free,claude-sonnet,messages,회,20,6,5h,2026-12-01 19:00,-1,-1,-1,-1,테스트용 임시값
+gpt_paid,ChatGPT,Plus,gpt,messages,회,80,50,3h,2026-12-01 17:00,-1,-1,-1,-1,테스트용 임시값
+gpt_free,ChatGPT,Free,gpt-mini,messages,회,10,3,5h,2026-12-01 20:00,-1,-1,-1,-1,테스트용 임시값
+gemini_school,Gemini,Education,gemini-pro,requests,회,100,100,1d,2026-12-02 00:00,-1,-1,-1,-1,테스트용 임시값
+liner_free,Liner,Free,liner,credits,크레딧,-1,-1,-1,-1,30,12,monthly,2027-01-01 00:00,테스트용 임시값
+perplexity_free,Perplexity,Free,pro-search,searches,회,5,2,1d,2026-12-02 00:00,-1,-1,-1,-1,테스트용 임시값
+manus_free,Manus,Free,manus,credits,크레딧,300,0,1d,2026-12-02 00:00,1000,200,monthly,2027-01-01 00:00,"테스트용 임시값, 일일 한도 소진"
+canva_free,Canva,Free,magic-design,credits,크레딧,-1,-1,-1,-1,50,10,monthly,2027-01-01 00:00,테스트용 임시값
