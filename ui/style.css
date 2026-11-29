@@ -389,6 +389,17 @@ td { padding: .85rem 1.05rem; border-bottom: 1px solid #e3e7dc; }
 .ai-card dd { overflow-wrap: anywhere; }
 .ai-card meter { display: block; width: 100%; accent-color: #648756; }
 .unknown { color: var(--muted); }
+.ai-card h4 .ai-model { display: block; margin-top: .15rem; color: var(--muted); font-size: .84rem; font-weight: 500; }
+.quota-line { display: flex; justify-content: space-between; gap: .6rem; font-size: .88rem; }
+.quota-line + meter { margin-bottom: .4rem; }
+.card > .metrics { border-bottom: 1px solid var(--rule); }
+.metrics dd.is-alert { color: #b0532b; }
+tr.is-flagged td { background: #fdf1e5; }
+.flag { display: inline-block; padding: .04rem .45rem; border-radius: 4px; background: var(--apricot); color: #4b2a12; font-size: .8rem; font-weight: 650; }
+.flag-quiet { color: var(--muted); font-size: .85rem; }
+.file-missing { color: #b0532b; font-weight: 650; }
+.counter-text { padding: 1.05rem 1.25rem; line-height: 1.7; }
+@media (min-width: 54.01rem) { #verify-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 
 @media (min-width: 54.01rem) and (max-width: 67rem) {
   .overview { grid-template-columns: 1fr; }
