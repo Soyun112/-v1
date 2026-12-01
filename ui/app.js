@@ -11,6 +11,8 @@ const MODE_NOTE = {
   demo: "발표용 데모 값입니다 (main.c의 DEMO_QUOTA). 재설정은 기준 시각 + 주기",
   manual: "칸을 직접 고치세요. 재설정을 비우면 기준 시각 + 주기"
 };
+const VERIFY_CARDS = { random: "verify-metrics-card", tie: "tie-card", counter: "counter-card", dp: "dp-card", time: "time-card", all: "verify-metrics-card" };
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const VERIFY_NAMES = { random: "무작위 비교", tie: "동률 고정 테스트", counter: "반례", dp: "DP 비교", time: "실행 시간 측정" };
 
 const state = {
@@ -784,6 +786,16 @@ function renderRandom(d) {
   metrics.empty.hidden = true;
   fillTable(cardParts(document.getElementById("verify-card")), d.rows, (r) =>
     row([String(r.no), r.greedy, r.ignore, r.best, rateCell(r.rate), rateCell(r.rateIgnore), r.cause], r.below));
+  const failText = document.getElementById("fail-text");
+  const failParts = cardParts(document.getElementById("fail-card"));
+  if (d.failNo > 0 && d.failDetail) {
+    failText.textContent = d.failDetail;
+    failText.hidden = false;
+    failParts.empty.hidden = true;
+  } else {
+    failText.hidden = true;
+    showEmpty(failParts, "그리디가 100%에 못 미친 테스트가 없습니다");
+  }
 }
 
 function renderTie(rows) {
@@ -862,6 +874,8 @@ async function runVerify(part) {
       else if (p === "time") renderTime(r.time);
     }
     stateEl.textContent = `완료: ${parts.map((p) => VERIFY_NAMES[p]).join(", ")} (${((performance.now() - started) / 1000).toFixed(1)}초)`;
+    const target = document.getElementById(VERIFY_CARDS[part]);
+    if (target) target.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
   } catch (err) {
     stateEl.textContent = `오류: ${err.message}`;
   } finally {

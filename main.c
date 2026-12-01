@@ -2250,12 +2250,12 @@ static void fmtDeadline(int d, char *buf, size_t n)
     else snprintf(buf, n, "+%d분", d);
 }
 
-// 작은 무작위 입력을 읽기 쉽게 출력
-static void printSmallInstance(const Instance *in)
+// 작은 무작위 입력을 읽기 쉽게 글로 만듦 (콘솔·웹 공용)
+static void smallInstanceText(const Instance *in, char *buf, size_t n)
 {
     int a, t;
     char s[32], l[32], d[32];
-    printf("  AI:\n");
+    appendf(buf, n, "  AI:\n");
     for (a = 0; a < in->nAi; a++) {
         const AI *x = &in->ai[a];
         if (x->sLimit == -1.0) copyStr(s, sizeof(s), "없음");
@@ -2265,48 +2265,28 @@ static void printSmallInstance(const Instance *in)
         }
         if (x->lLimit == -1.0) copyStr(l, sizeof(l), "없음");
         else snprintf(l, sizeof(l), "%g/%g", x->lLeft, x->lLimit);
-        printf("    %-4s 세션 잔여/한도 %-8s 세션리셋 ", x->id, s);
-        if (x->sLimit == -1.0 || x->sReset == TIME_NONE) printf("%-8s", "-");
-        else printf("+%-7d", x->sReset);
-        printf(" 주간 잔여/한도 %-8s 주간리셋 ", l);
-        if (x->lLimit == -1.0 || x->lReset == TIME_NONE) printf("-\n");
-        else printf("+%d\n", x->lReset);
+        appendf(buf, n, "    %-4s 세션 잔여/한도 %-8s 세션리셋 ", x->id, s);
+        if (x->sLimit == -1.0 || x->sReset == TIME_NONE) appendf(buf, n, "%-8s", "-");
+        else appendf(buf, n, "+%-7d", x->sReset);
+        appendf(buf, n, " 주간 잔여/한도 %-8s 주간리셋 ", l);
+        if (x->lLimit == -1.0 || x->lReset == TIME_NONE) appendf(buf, n, "-\n");
+        else appendf(buf, n, "+%d\n", x->lReset);
     }
-    printf("  작업 (가능 AI: 등급, 세션 소모/주간 소모):\n");
+    appendf(buf, n, "  작업 (가능 AI: 등급, 세션 소모/주간 소모, x = 후보 아님):\n");
     for (t = 0; t < in->nTask; t++) {
         const Task *tk = &in->task[t];
         fmtDeadline(tk->deadline, d, sizeof(d));
-        printf("    %-3s 단위 %d, 가치 %g, 마감 %-12s:", tk->id, tk->units, tk->value, d);
+        appendf(buf, n, "    %-3s 단위 %d, 중요도 %g, 마감 %-12s:", tk->id, tk->units, tk->value, d);
         for (a = 0; a < in->nAi; a++) {
             const Profile *p = &in->prof[tk->typeIdx][a];
             if (p->grade < 1) continue;
             fmtNum(p->sCost, s, sizeof(s));
             fmtNum(p->lCost, l, sizeof(l));
-            printf(" %s(%s, %s/%s)%s", in->ai[a].id, p->grade == 2 ? "추천" : "가능", in->ai[a].sLimit == -1.0 ? "-" : s,
-                   in->ai[a].lLimit == -1.0 ? "-" : l, candReason(in, NULL, t, a) == R_NONE ? "" : "x");
+            appendf(buf, n, " %s(%s, %s/%s)%s", in->ai[a].id, p->grade == 2 ? "추천" : "가능", in->ai[a].sLimit == -1.0 ? "-" : s,
+                    in->ai[a].lLimit == -1.0 ? "-" : l, candReason(in, NULL, t, a) == R_NONE ? "" : "x");
         }
-        printf("\n");
+        appendf(buf, n, "\n");
     }
-}
-
-// 달성률 100% 미만 첫 사례의 greedy·brute force 배분 비교
-static void printFailDetail(void)
-{
-    int i;
-    printf("\n[달성률 100%% 미만 사례 상세: 테스트 %d]\n", g_failNo);
-    printSmallInstance(&g_vFail);
-    g_vRun = g_vFail;
-    runReal(&g_vRun, &g_vRes, 0);
-    printf("  그리디 (총가치 %g):", g_vRes.totalValue);
-    for (i = 0; i < g_vRes.n; i++)
-        printf(" %s->%s %g단위%s", g_vRun.task[g_vRes.a[i].taskIdx].id, g_vRun.ai[g_vRes.a[i].aiIdx].id, g_vRes.a[i].amount,
-               g_vRes.a[i].urgent ? "(임박)" : "");
-    printf("\n");
-    bruteForce(&g_vFail);
-    printf("  완전 탐색 (총가치 %g):", g_bfBest);
-    for (i = 0; i < g_bfN; i++)
-        if (g_bfBestX[i] > 0) printf(" %s->%s %d단위", g_vFail.task[g_bfT[i]].id, g_vFail.ai[g_bfA[i]].id, g_bfBestX[i]);
-    printf("\n");
 }
 
 // 달성률 100% 판정
@@ -2323,6 +2303,53 @@ static const char *causeText(const Verify *v)
     if (isFull(v->rateIgnore)) return "마감 우선";
     if (v->rateIgnore < 1.0 - 1e-9) return "정수·순서";
     return "기타";
+}
+
+static char g_failText[8192];
+
+// 배분 결과를 "작업->AI 단위" 목록으로 이어 붙임 (urgent면 (임박))
+static void assignText(const Instance *in, const Result *res, char *buf, size_t n)
+{
+    int i;
+    for (i = 0; i < res->n; i++)
+        appendf(buf, n, " %s->%s %g단위%s", in->task[res->a[i].taskIdx].id, in->ai[res->a[i].aiIdx].id, res->a[i].amount,
+                res->a[i].urgent ? "(임박)" : "");
+    if (res->n == 0) appendf(buf, n, " 없음");
+    appendf(buf, n, "\n");
+}
+
+// 그리디 최소 달성률 사례 상세: 입력, greedy·마감무시 greedy·brute force 배분, 원인 설명 (콘솔·웹 공용)
+static void failDetailText(char *buf, size_t n)
+{
+    const Verify *v = &g_verify[g_failNo - 1];
+    const char *cause = causeText(v);
+    int i;
+    buf[0] = '\0';
+    appendf(buf, n, "\n[그리디 최소 달성률 사례 상세: 테스트 %d] 그리디 %g / 마감무시 %g / 완전탐색 %g, 달성률 %.1f%% / %.1f%%, 원인: %s\n",
+            g_failNo, v->greedy, v->ignore, v->best, v->rate * 100.0, v->rateIgnore * 100.0, cause);
+    smallInstanceText(&g_vFail, buf, n);
+    g_vRun = g_vFail;
+    runRealEx(&g_vRun, &g_vRes, 0, 1);
+    appendf(buf, n, "  그리디 (총가치 %g):", g_vRes.totalValue);
+    assignText(&g_vRun, &g_vRes, buf, n);
+    g_vRun = g_vFail;
+    runRealEx(&g_vRun, &g_vRes, 0, 0);
+    appendf(buf, n, "  마감무시 그리디 (총가치 %g):", g_vRes.totalValue);
+    assignText(&g_vRun, &g_vRes, buf, n);
+    bruteForce(&g_vFail);
+    appendf(buf, n, "  완전 탐색 (총가치 %g):", g_bfBest);
+    for (i = 0; i < g_bfN; i++)
+        if (g_bfBestX[i] > 0) appendf(buf, n, " %s->%s %d단위", g_vFail.task[g_bfT[i]].id, g_vFail.ai[g_bfA[i]].id, g_bfBestX[i]);
+    appendf(buf, n, "\n");
+    // 원인 설명은 causeText의 분류 기준과 같은 조건으로 씀
+    if (strcmp(cause, "마감 우선") == 0)
+        appendf(buf, n, "  원인 설명: 마감무시 그리디는 완전탐색과 같은 %g(100%%)를 얻음 -> 손해는 urgent(마감 임박) 작업을 먼저 넣는 규칙에서 생김\n",
+                v->ignore);
+    else if (strcmp(cause, "정수·순서") == 0)
+        appendf(buf, n, "  원인 설명: 마감무시 그리디도 완전탐색보다 낮음(%.1f%%) -> 마감 규칙과 별개로 정수 단위·선택 순서(greedy heuristic)의 한계\n",
+                v->rateIgnore * 100.0);
+    else
+        appendf(buf, n, "  원인 설명: 마감 우선·정수·순서 어느 분류에도 들지 않음\n");
 }
 
 // 무작위 100회: 현실 모드 greedy, urgent 끈 greedy, brute force 비교
@@ -2385,7 +2412,8 @@ static void verifyRandom(int showRows)
             else if (strcmp(c, "정수·순서") == 0) g_causeInt++;
             else g_causeEtc++;
         }
-        if (!isFull(v->rate) && g_failNo == 0) {
+        // 상세 사례 = 그리디 달성률이 가장 낮은 테스트 (같으면 먼저 나온 것)
+        if (!isFull(v->rate) && (g_failNo == 0 || v->rate < g_verify[g_failNo - 1].rate - 1e-12)) {
             g_failNo = i + 1;
             g_vFail = g_vIn;
         }
@@ -2433,7 +2461,11 @@ static void verifyRandom(int showRows)
     printf("  기본 모드 확인 : AI 하나·자원 하나로 줄인 입력에서 소수 배분 총가치 >= 정수 완전탐색 최댓값\n");
     printf("                   위반 %d / %d %s\n", g_basicViol, N_TEST, g_basicViol == 0 ? "(정상)" : "<- 오류");
     g_randDone = 1;
-    if (g_failNo > 0) printFailDetail();
+    g_failText[0] = '\0';
+    if (g_failNo > 0) {
+        failDetailText(g_failText, sizeof(g_failText));
+        printf("%s", g_failText);
+    }
 }
 
 // tie-break 고정 입력: 두 AI의 T1 ratio 동률, 경우 A는 T2를 tie_x만 처리 가능
@@ -2576,8 +2608,8 @@ static void verifyCounter(void)
     printf("\n[3. 반례] 현실 모드 vs 마감 무시 그리디 (현실 모드에서 마감 임박 우선만 끔)\n");
     buildCounterCase(&g_vIn);
     printf("  AI solo_ai: 세션 잔여 10/10, %d분 뒤 재설정 (주간 한도 없음)\n", g_vIn.ai[0].sReset);
-    printf("  U: 2단위, 단위당 가치 2, 단위당 소모 5, 마감 +60분  -> 재설정(+120분) 전 마감 = 마감 임박, 효율 2/0.5=4\n");
-    printf("  F: 2단위, 단위당 가치 5, 단위당 소모 5, 마감 +3000분 -> 재설정 후에도 가능,         효율 5/0.5=10\n");
+    printf("  U: 2단위, 중요도 2, 단위당 소모 5, 마감 +60분  -> 재설정(+120분) 전 마감 = 마감 임박, 효율 2/0.5=4\n");
+    printf("  F: 2단위, 중요도 5, 단위당 소모 5, 마감 +3000분 -> 재설정 후에도 가능,         효율 5/0.5=10\n");
     printf("  현재 한도 10으로는 둘 중 하나(2단위 x 5 = 10)만 가능\n");
     printf("  평가: 1차 = 현재 한도로 배분, 2차 = 재설정 시각에 한도가 limit으로 다시 찬다고 보고 마감이 그 뒤인 남은 작업만 배분\n");
     evalTwoPhase(1, &r1, &r2, &rm, rs1, rs2, sizeof(rs1));
@@ -2621,7 +2653,7 @@ static void verifyCounter(void)
     printf("  현실 모드는 U를 1차에, F를 재설정 뒤 2차에 처리 -> 합계 %g > %g, 놓친 작업 %d개 vs %d개\n", r1 + r2, i1 + i2, rm, im);
     printf("  기대 결과와 %s\n", g_counterOk ? "일치 (O)" : "불일치 (X)");
     snprintf(g_counterText, sizeof(g_counterText),
-             "U(가치 2x2 마감 +60분 임박)와 F(가치 5x2 마감 +3000분) 중 현재 한도로 하나만 가능. 현실 모드 1차 %g + 2차 %g = %g (놓친 임박 %d개) / 마감 무시 그리디 1차 %g + 2차 %g = %g (놓친 임박 %d개)",
+             "U(중요도 2 x 2단위, 마감 +60분 임박)와 F(중요도 5 x 2단위, 마감 +3000분) 중 현재 한도로 하나만 가능. 현실 모드 1차 %g + 2차 %g = %g (놓친 임박 %d개) / 마감 무시 그리디 1차 %g + 2차 %g = %g (놓친 임박 %d개)",
              r1, r2, r1 + r2, rm, i1, i2, i1 + i2, im);
 }
 
@@ -2796,7 +2828,7 @@ static void printDpExample(void)
     printRule(46);
     printCell("작업", 4, 0);
     printCell("단위u", 6, 1);
-    printCell("가치v", 6, 1);
+    printCell("중요도", 6, 1);
     printCell("소모c", 6, 1);
     printCell("효율v/c", 8, 1);
     printCell("효율순위", 8, 1);
@@ -2890,7 +2922,7 @@ static void verifyDp(int showRows)
     g_dpViol = g_dpEqual = g_dpExNo = 0;
     g_dpMin = 1e9;
     printf("\n[5. DP 비교] AI 하나, 자원 하나, 정수 단위 = 유계 배낭\n");
-    printf("  seed %d (xorshift32), %d회, 작업 4~10개, 단위 1~5, 단위당 가치 1~5, 단위당 소모 1~8(정수), 자원 10~60\n", DP_SEED, N_TEST);
+    printf("  seed %d (xorshift32), %d회, 작업 4~10개, 단위 1~5, 중요도 1~5, 단위당 소모 1~8(정수), 자원 10~60\n", DP_SEED, N_TEST);
     printf("  분할 그리디 = 기본 모드(소수 배분) / DP = dp[i][w] 정수 최적 / 정수 그리디 = 효율순으로 넣되 정수 단위로 내림\n");
     printf("  점화식: dp[i][w] = max(k = 0..min(u_i, w / c_i)) { dp[i-1][w - k*c_i] + k*v_i },  dp[0][w] = 0\n");
     printRule(86);
@@ -4776,6 +4808,7 @@ static void webVerifyRandom(JBuf *b)
     jbKN(b, 0, "causeOther", g_causeEtc);
     jbKN(b, 0, "basicViolations", g_basicViol);
     jbKN(b, 0, "failNo", g_failNo);
+    jbKS(b, 0, "failDetail", g_failText[0] == '\n' ? g_failText + 1 : g_failText);
     jbKey(b, 0, "rows");
     jbf(b, "[");
     for (i = 0; i < g_nVerify; i++) {
