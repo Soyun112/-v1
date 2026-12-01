@@ -818,7 +818,7 @@ function renderDp(d) {
   }
   const ex = d.example;
   document.getElementById("dp-example-tag").textContent = `테스트 ${d.exampleNo} · 자원 W = ${ex.W}`;
-  const items = simpleTable("작업 정보", ["작업", "단위 u", "가치 v", "소모 c", "효율 v/c"],
+  const items = simpleTable("작업 정보", ["작업", "단위 u", "중요도 v", "소모 c", "효율 v/c"],
     ex.items.map((it) => row([it.id, String(it.units), it.value, String(it.cost), it.eff])));
   const headers = ["i \\ w"];
   for (let w = 0; w <= ex.W; w++) headers.push(String(w));
@@ -899,7 +899,7 @@ async function runBasic(arg) {
     }
     note.textContent = arg === "example"
       ? "예제: 자원 10, A(단위 3, 가치 6, 소모 2), B(단위 4, 가치 4, 소모 2), C(단위 2, 가치 3, 소모 3)"
-      : `마지막 배분 실행(${state.lastRun ? state.lastRun.now : ""})의 잔여량과 작업 기준. 효율 = 단위당 가치 / 단위당 소모`;
+      : `마지막 배분 실행(${state.lastRun ? state.lastRun.now : ""})의 잔여량과 작업 기준. 효율 = 중요도 / 단위당 소모`;
     fillMetrics(parts.metrics, [["AI", r.ai], ["자원", r.side], ["총가치", r.total], ["사용 자원", r.used]]);
     if (!r.order.length) showEmpty(parts, "대상 작업 없음");
     else fillTable(parts, r.order, (o) => row([String(o.rank), `${o.id} ${o.name}`, String(o.units), o.value, o.cost, o.eff, o.amount, o.gain, o.rest, o.note], o.note !== "전부"));
