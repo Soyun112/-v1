@@ -1,7 +1,7 @@
 ﻿// AI 사용 quota(세션·주간 한도)를 보고 과제 작업을 여러 AI에 나눠 맡기는 배분 프로그램
-// 현실 모드: 여러 AI, quota 두 종류, 정수 단위로 urgent 작업을 먼저 고르는 greedy heuristic
-// 기본 모드: AI 하나·자원 하나에 대한 fractional knapsack (efficiency순, 마지막만 소수 배분)
-// 검증: brute force·DP와의 달성률 비교, tie-break 고정 테스트, 반례, 실행 시간 측정
+// real 모드(현실 모드): 여러 AI, quota 두 종류, 정수 단위로 urgent 작업을 먼저 고르는 greedy heuristic
+// basic 모드(기본 모드): AI 하나·자원 하나에 대한 fractional knapsack (efficiency순, 마지막만 소수 배분)
+// 검증(brute force·DP 비교, tie-break, 반례, 실행 시간, seed 고정 xorshift32)과 계산 함수는 콘솔(VS)·웹(emcc) 공용, 웹 진입점은 파일 끝 web_*
 
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -34,6 +34,7 @@
 #define EPS 1e-9
 // ratio가 0일 때의 efficiency (무한대 취급)
 #define EFF_INF 1e18
+// 선택 설명 버퍼: 웹은 모든 단계를 기록해 크게, 콘솔은 처음 두 단계만이라 작게
 #ifdef __EMSCRIPTEN__
 #define EXPLAIN_LEN (1 << 20)
 #else
@@ -168,6 +169,7 @@ static int g_warn;
 static Blocked g_blocked;
 static char g_explain[EXPLAIN_LEN];
 
+// CSV 열 이름 ('?'는 선택 열), ai.csv의 잔여·reset 열은 읽지 않고 입력으로 받음
 static const char *AI_COLS[] = { "ai_id", "service", "plan", "model", "measure_type", "unit",
     "short_limit", "?short_left", "short_window", "?short_reset",
     "long_limit", "?long_left", "long_window", "?long_reset", "?note" };
@@ -2005,13 +2007,13 @@ static int g_cntMissReal, g_cntMissIgn;
 
 static unsigned int g_rng = 1;
 
-// 난수 시드 설정 (0이면 xorshift가 멈추므로 1로)
+// 난수 seed 설정 (0이면 xorshift가 멈추므로 1로)
 static void rngSeed(unsigned int seed)
 {
     g_rng = seed ? seed : 1u;
 }
 
-// xorshift32: 콘솔(MSVC)과 웹(Emscripten)에서 같은 수열을 내는 난수
+// xorshift32: rand()는 MSVC와 Emscripten에서 수열이 달라 직접 만든 난수, 같은 seed면 콘솔·웹이 같은 수열
 static unsigned int rngNext(void)
 {
     unsigned int x = g_rng;
@@ -2079,6 +2081,7 @@ static void setProf(Instance *in, int ty, int a, int grade, double sCost, double
 }
 
 // 무작위 입력: AI 2~3개, 작업 4~6개, 단위 1~3, 일부 cost 모름·마감 지남 포함
+// rnd 호출 순서를 고정해 콘솔·웹에서 같은 입력을 만듦
 static void genRandom(Instance *in)
 {
     int a, t;
@@ -2148,7 +2151,7 @@ static void bfDfs(int k, double cur)
     const Profile *p;
     double q;
     g_bfNodes++;
-    // 실행 시간 측정의 시간 제한 (g_bfLimit이 0이면 꺼짐)
+    // 시간 초과 중단: 실행 시간 측정 중 g_bfLimit을 넘으면 g_bfAbort를 켜고 탐색 종료 (0이면 제한 없음)
     if (g_bfAbort) return;
     if (g_bfLimit != 0 && (g_bfNodes & 4095) == 0 && clock() > g_bfLimit) {
         g_bfAbort = 1;
@@ -2656,6 +2659,7 @@ typedef struct {
     double greedyMs, dpMs, bfMs, rate;
 } TimeRow;
 
+// 실행 시간 측정의 작업 수 n
 static const int TIME_N[N_TIME] = { 4, 6, 8, 10, 12, 14, 16 };
 static DpTable g_dpT;
 static DpRow g_dpRows[N_TEST];
@@ -3787,12 +3791,14 @@ static void menuQuota(void)
         printf("한도가 있는 쪽만 묻습니다. Enter = 괄호 안 기본값\n");
         for (i = 0; i < g_data.nAi; i++) {
             AI *a = &tmp[i];
+            // measure B(회 단위)는 잔여도 정수만 허용
             int integer = strcmp(a->measure, "B") == 0;
             for (side = 0; side < 2; side++) {
                 double limit = side ? a->lLimit : a->sLimit;
                 if (limit < 0) continue;
                 snprintf(prompt, sizeof(prompt), "%s %s 잔여 (0~%g%s, Enter=%g): ", a->id, side ? "주간" : "세션", limit,
                          integer ? " 정수" : "", limit);
+                // 잔여 검사: 0~한도, Enter면 한도
                 if (!askNumber(prompt, 0, limit, integer, 1, limit, &v)) return;
                 rel = defaultReset(a, side);
                 if (rel == TIME_NONE) {
@@ -3801,6 +3807,7 @@ static void menuQuota(void)
                     fmtAbsTime(rel, def, sizeof(def));
                     snprintf(prompt, sizeof(prompt), "  다음 재설정 (YYYY-MM-DD HH:MM, Enter=기준시각+%s=%s): ", side ? a->lWindow : a->sWindow, def);
                 }
+                // reset 검사: 기준 시각 이후 ~ 기준 시각 + 주기, Enter면 기준 시각 + 주기
                 if (!askTime(prompt, rel, 1, rel, &rel)) return;
                 setQuota(a, side, v, rel);
             }
@@ -3862,6 +3869,7 @@ static void addTask(void)
         return;
     }
     memset(&t, 0, sizeof(t));
+    // 작업명·과목: 비어 있지 않고 구조체 크기 안 (한글 1자 = 3바이트)
     if (!askText("작업명: ", t.name, sizeof(t.name))) return;
     if (!askText("과목: ", t.subject, sizeof(t.subject))) return;
     printf("유형 (괄호 = 1단위 기준)\n");
@@ -3872,10 +3880,13 @@ static void addTask(void)
     ty = &g_data.type[t.typeIdx];
     copyStr(t.typeCode, sizeof(t.typeCode), ty->code);
     snprintf(prompt, sizeof(prompt), "단위 수 (1~%d, 1단위 = %s): ", MAX_UNITS, ty->unit);
+    // 단위 수: 1~MAX_UNITS 정수
     if (!askNumber(prompt, 1, MAX_UNITS, 1, 0, 0, &v)) return;
     t.units = (int)v;
+    // 중요도(value): 1~5 정수
     if (!askNumber("중요도 (1~5): ", 1, 5, 1, 0, 0, &v)) return;
     t.value = v;
+    // 마감: 기준 시각 이후, 상한 없음
     if (!askTime("마감 (YYYY-MM-DD HH:MM): ", TIME_NONE, 0, 0, &rel)) return;
     t.deadline = rel;
     fmtAbsTime(rel, t.deadlineStr, sizeof(t.deadlineStr));
@@ -3975,18 +3986,24 @@ static void printMenu(void)
     printf("0. 종료\n");
 }
 
+// 웹(WebAssembly) 전용 구역: emcc로 빌드할 때만 들어가고 VS 콘솔 빌드에서는 빠짐
+// JS(ui/worker.js)가 web_* 함수를 문자열 인자로 부르고, malloc한 JSON 문자열을 받아 web_free로 해제
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 
+// web_load가 CSV를 쓰는 메모리 파일 시스템 폴더
 #define WEB_DIR "/tmp"
+// 입력 JSON 객체 하나의 최대 키 수와 값 길이
 #define WJ_KEYS 12
 #define WJ_VAL 192
 
+// 출력 JSON을 이어 붙이는 늘어나는 버퍼
 typedef struct {
     char *p;
     size_t n, cap;
 } JBuf;
 
+// 입력 JSON 객체 하나 (키·값 문자열)
 typedef struct {
     int n;
     char key[WJ_KEYS][24];
@@ -3994,10 +4011,12 @@ typedef struct {
     int isStr[WJ_KEYS];
 } WObj;
 
+// 파싱한 잔여량·작업 입력, 마지막 web_run 성공 여부
 static WObj g_wQuota[MAX_AI * 2];
 static WObj g_wTask[MAX_TASK + 1];
 static int g_wRun;
 
+// 버퍼 끝에 printf, 모자라면 두 배로 늘림
 static void jbf(JBuf *b, const char *fmt, ...)
 {
     va_list ap;
@@ -4021,6 +4040,7 @@ static void jbf(JBuf *b, const char *fmt, ...)
     b->n += (size_t)len;
 }
 
+// JSON 문자열로 출력 (따옴표·역슬래시·제어 문자 escape)
 static void jbStr(JBuf *b, const char *s)
 {
     const char *run = s;
@@ -4042,6 +4062,7 @@ static void jbStr(JBuf *b, const char *s)
     jbf(b, "\"");
 }
 
+// "key": 출력, 첫 항목이 아니면 앞에 쉼표
 static void jbKey(JBuf *b, int first, const char *key)
 {
     if (!first) jbf(b, ",");
@@ -4049,24 +4070,28 @@ static void jbKey(JBuf *b, int first, const char *key)
     jbf(b, ":");
 }
 
+// 키 + 문자열 값
 static void jbKS(JBuf *b, int first, const char *key, const char *val)
 {
     jbKey(b, first, key);
     jbStr(b, val);
 }
 
+// 키 + 숫자 값 (%.10g)
 static void jbKN(JBuf *b, int first, const char *key, double v)
 {
     jbKey(b, first, key);
     jbf(b, "%.10g", v);
 }
 
+// 키 + true/false
 static void jbKB(JBuf *b, int first, const char *key, int v)
 {
     jbKey(b, first, key);
     jbf(b, v ? "true" : "false");
 }
 
+// 완성된 JSON 반환 (비었으면 {})
 static char *jbDone(JBuf *b)
 {
     if (b->p == NULL) {
@@ -4076,6 +4101,7 @@ static char *jbDone(JBuf *b)
     return b->p;
 }
 
+// {"ok":false,"message":...} 오류 JSON
 static char *webError(const char *msg)
 {
     JBuf b = { 0 };
@@ -4086,6 +4112,7 @@ static char *webError(const char *msg)
     return jbDone(&b);
 }
 
+// %g 문자열 (콘솔 표와 같은 표기), 순환 버퍼 16개
 static const char *fmtG(double v)
 {
     static char buf[16][48];
@@ -4095,12 +4122,14 @@ static const char *fmtG(double v)
     return buf[k];
 }
 
+// JSON 공백 건너뜀
 static const char *wjSpace(const char *p)
 {
     while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
     return p;
 }
 
+// 코드포인트를 UTF-8로 써 넣음 (\uXXXX 처리용)
 static int wjPut(char *out, size_t size, size_t *k, unsigned cp)
 {
     unsigned char t[4];
@@ -4123,6 +4152,7 @@ static int wjPut(char *out, size_t size, size_t *k, unsigned cp)
     return 1;
 }
 
+// JSON 문자열 하나 읽기, 길이를 넘으면 실패(NULL)
 static const char *wjString(const char *p, char *out, size_t size)
 {
     size_t k = 0;
@@ -4157,6 +4187,7 @@ static const char *wjString(const char *p, char *out, size_t size)
     return p + 1;
 }
 
+// 입력 JSON 파싱: 평평한 객체의 배열 [{"키":값, ...}]만 지원
 static int wjParse(const char *s, WObj *objs, int max, int *count)
 {
     const char *p = wjSpace(s);
@@ -4202,6 +4233,7 @@ static int wjParse(const char *s, WObj *objs, int max, int *count)
     }
 }
 
+// 키의 값, 없거나 null이면 NULL
 static const char *wjGet(const WObj *o, const char *key)
 {
     int i;
@@ -4213,6 +4245,7 @@ static const char *wjGet(const WObj *o, const char *key)
     return NULL;
 }
 
+// CSV 문자열을 메모리 파일로 써서 콘솔과 같은 loadAll로 읽게 함
 static int webWrite(const char *name, const char *text)
 {
     char path[PATH_LEN];
@@ -4225,6 +4258,7 @@ static int webWrite(const char *name, const char *text)
     return 1;
 }
 
+// 입력 오류 하나 추가: scope(now/ai/task), id, field, message → 화면에서 그 칸 옆에 표시
 static void webErr(JBuf *e, int *n, const char *scope, const char *id, const char *field, const char *msg)
 {
     jbf(e, *n ? ",{" : "{");
@@ -4236,6 +4270,8 @@ static void webErr(JBuf *e, int *n, const char *scope, const char *id, const cha
     (*n)++;
 }
 
+// 웹 진입점: ai/types/profiles CSV 문자열 → 고정 데이터 불러오기
+// 출력 JSON: ok, warnings, ai(한도·주기·데모 잔여), types, profiles
 EMSCRIPTEN_KEEPALIVE char *web_load(const char *aiCsv, const char *typesCsv, const char *profilesCsv)
 {
     JBuf b = { 0 };
@@ -4254,6 +4290,7 @@ EMSCRIPTEN_KEEPALIVE char *web_load(const char *aiCsv, const char *typesCsv, con
     for (i = 0; i < g_data.nAi; i++) {
         const AI *a = &g_data.ai[i];
         AI demo = *a;
+        // 데모 값은 C의 DEMO_QUOTA를 그대로 화면에 넘김
         applyDemoQuota(&demo, 1);
         jbf(&b, i ? ",{" : "{");
         jbKS(&b, 1, "id", a->id);
@@ -4300,6 +4337,8 @@ EMSCRIPTEN_KEEPALIVE char *web_load(const char *aiCsv, const char *typesCsv, con
     return jbDone(&b);
 }
 
+// 잔여량 입력 검사 후 반영: 잔여 0~한도 (measure B는 정수)
+// reset은 기준 시각 이후 ~ 기준 시각 + 주기, 비우면 기준 시각 + 주기
 static void webQuota(JBuf *e, int *ne, int nq)
 {
     char msg[160];
@@ -4358,6 +4397,7 @@ static void webQuota(JBuf *e, int *ne, int nq)
     }
 }
 
+// 작업 입력 검사 후 반영: id 비어 있지 않고 중복 없음, 작업명·과목 길이, 유형, 단위 1~20, 중요도 1~5, 마감 형식
 static void webTasks(JBuf *e, int *ne, int nt)
 {
     char msg[160];
@@ -4421,6 +4461,7 @@ static void webTasks(JBuf *e, int *ne, int nt)
     }
 }
 
+// real 모드 결과 JSON: 처리 순서, 배분, 미배분(이유), AI별 전/후 잔여·reset, 단계별 설명(steps)
 static void webRunJson(JBuf *b)
 {
     const Instance *in = &g_work;
@@ -4548,6 +4589,7 @@ static void webRunJson(JBuf *b)
     jbKey(b, 0, "steps");
     jbf(b, "[");
     {
+        // 설명 버퍼를 [선택 N] 단위로 잘라 처리 순서 행마다 하나씩
         const char *mark = "\n[선택 ";
         const char *p = strstr(g_explain, mark);
         first = 1;
@@ -4568,6 +4610,8 @@ static void webRunJson(JBuf *b)
     jbf(b, "]}");
 }
 
+// 웹 진입점: 기준 시각 + 잔여량 JSON [{id,s,l,sr,lr}] + 작업 JSON [{id,name,subject,type,units,value,deadline}]
+// real 모드 실행 결과 JSON, 입력이 틀리면 ok=false와 errors 배열
 EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const char *tasksJson)
 {
     JBuf b = { 0 }, e = { 0 };
@@ -4595,6 +4639,7 @@ EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const
         return webError("작업은 최대 50개까지입니다.");
     }
     if (ne == 0) {
+        // 복사본에 검사·반영하고 오류가 없을 때만 g_data로 바꿈
         g_tmp = g_data;
         g_tmp.nTask = 0;
         for (i = 0; i < g_tmp.nAi; i++) setQuotaMax(&g_tmp.ai[i]);
@@ -4615,6 +4660,7 @@ EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const
     g_data = g_tmp;
     g_quotaSet = 1;
     g_work = g_data;
+    // 계산은 콘솔 메뉴 4와 같음, 설명만 모든 단계 기록
     runReal(&g_work, &g_result, MAX_ASSIGN);
     g_assigned = 1;
     g_wRun = 1;
@@ -4622,6 +4668,7 @@ EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const
     return jbDone(&b);
 }
 
+// 웹 진입점: basic 모드 ("example" 또는 ai_id), 마지막 web_run의 잔여량·작업 사용
 EMSCRIPTEN_KEEPALIVE char *web_basic(const char *arg)
 {
     JBuf b = { 0 };
@@ -4703,6 +4750,7 @@ EMSCRIPTEN_KEEPALIVE char *web_basic(const char *arg)
     return jbDone(&b);
 }
 
+// 무작위 비교 실행 후 통계와 100회 결과
 static void webVerifyRandom(JBuf *b)
 {
     int i;
@@ -4748,6 +4796,7 @@ static void webVerifyRandom(JBuf *b)
     jbf(b, "]}");
 }
 
+// tie-break 고정 테스트 실행 후 두 경우의 ratio·단독 부담·선택 AI
 static void webVerifyTie(JBuf *b)
 {
     static const char *desc[2] = { "T2는 tie_x만 가능 -> 부담 작은 tie_y", "T2도 둘 다 가능, 부담 같음 -> 입력 순서" };
@@ -4777,6 +4826,7 @@ static void webVerifyTie(JBuf *b)
     jbf(b, "]");
 }
 
+// 반례 실행 후 두 방식의 1차·2차 배분과 합계
 static void webVerifyCounter(JBuf *b)
 {
     double v1[2], v2[2];
@@ -4805,6 +4855,7 @@ static void webVerifyCounter(JBuf *b)
     jbf(b, "]}");
 }
 
+// DP 비교 실행 후 통계, 100회 결과, 정수 greedy < DP 사례(DP 표 포함)
 static void webVerifyDp(JBuf *b)
 {
     int i, j, w, xg[MAX_TASK], usedD = 0;
@@ -4896,6 +4947,7 @@ static void webVerifyDp(JBuf *b)
     jbf(b, "}");
 }
 
+// 실행 시간 측정 (greedy·DP·brute force ms, 시간 초과 표시)
 static void webVerifyTime(JBuf *b)
 {
     int i;
@@ -4924,6 +4976,7 @@ static void webVerifyTime(JBuf *b)
     jbf(b, "]");
 }
 
+// 웹 진입점: part = random / tie / counter / dp / time 중 하나 실행
 EMSCRIPTEN_KEEPALIVE char *web_verify(const char *part)
 {
     JBuf b = { 0 };
@@ -4944,12 +4997,14 @@ EMSCRIPTEN_KEEPALIVE char *web_verify(const char *part)
     return jbDone(&b);
 }
 
+// web_* 가 돌려준 JSON 문자열 해제 (JS가 읽은 뒤 호출)
 EMSCRIPTEN_KEEPALIVE void web_free(char *p)
 {
     free(p);
 }
 #endif
 
+// 콘솔 main()은 웹 빌드에서 제외
 #ifndef __EMSCRIPTEN__
 // 기준 시각 입력 후 메인 메뉴 반복
 int main(void)
