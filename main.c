@@ -34,7 +34,11 @@
 #define EPS 1e-9
 // ratio가 0일 때의 efficiency (무한대 취급)
 #define EFF_INF 1e18
+#ifdef __EMSCRIPTEN__
+#define EXPLAIN_LEN (1 << 20)
+#else
 #define EXPLAIN_LEN 8192
+#endif
 
 // 후보 제외 이유이자 미배분 이유
 enum { R_NONE, R_NO_AI, R_QUOTA, R_UNKNOWN, R_PAST };
@@ -4541,8 +4545,27 @@ static void webRunJson(JBuf *b)
         jbf(b, "}");
     }
     jbf(b, "]");
-    jbKS(b, 0, "explain", g_explain);
-    jbf(b, "}");
+    jbKey(b, 0, "steps");
+    jbf(b, "[");
+    {
+        const char *mark = "\n[선택 ";
+        const char *p = strstr(g_explain, mark);
+        first = 1;
+        while (p != NULL) {
+            const char *next = strstr(p + 1, mark);
+            size_t len = next != NULL ? (size_t)(next - p - 1) : strlen(p + 1);
+            char *one = (char *)malloc(len + 1);
+            if (one == NULL) break;
+            memcpy(one, p + 1, len);
+            one[len] = '\0';
+            jbf(b, first ? "" : ",");
+            jbStr(b, one);
+            free(one);
+            first = 0;
+            p = next;
+        }
+    }
+    jbf(b, "]}");
 }
 
 EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const char *tasksJson)
@@ -4592,7 +4615,7 @@ EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const
     g_data = g_tmp;
     g_quotaSet = 1;
     g_work = g_data;
-    runReal(&g_work, &g_result, 2);
+    runReal(&g_work, &g_result, MAX_ASSIGN);
     g_assigned = 1;
     g_wRun = 1;
     webRunJson(&b);

@@ -82,6 +82,10 @@
           <button type="button" class="file-button run-button" id="run-button" disabled>
             <svg class="icon" aria-hidden="true"><use href="#i-assign"></use></svg>배분 실행
           </button>
+          <div class="scenario-buttons" role="group" aria-label="시연">
+            <button type="button" class="choice-button" id="scenario-demo" disabled title="기준 시각 2026-12-01 14:00 + 데모 값 + 예시 작업으로 배분 실행">시연 시나리오</button>
+            <button type="button" class="choice-button" id="scenario-max" disabled title="같은 시각·예시 작업에 잔여 전부 최대치로 배분 실행">최대치 비교</button>
+          </div>
         </div>
       </section>
     </div>
@@ -228,12 +232,30 @@
 
     <section class="panel" role="tabpanel" id="panel-assign" aria-labelledby="tab-assign" tabindex="0" hidden>
       <h2 class="panel-title">배분 결과</h2>
+      <details class="card algo-card" id="algo-card" open>
+        <summary class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>알고리즘</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>현실 모드 greedy (main.c runRealEx)</span>
+        </summary>
+        <pre class="explain-text algo-code">while 남은 작업이 있고 배정 가능한 AI가 있음
+  각 작업의 후보 AI = grade 2 중 1단위 이상 받을 수 있는 AI (없으면 grade 1)
+  AI 선택 = 후보 중 ratio 최소 (tie-break: 단독 부담 → 입력 순서)
+  작업 선택 = urgent 먼저, 그 안에서 efficiency 최대
+  배분량 = floor(min(남은 단위, left / cost)), 잔여 갱신
+  매 선택마다 잔여가 바뀌므로 ratio·efficiency·urgent를 다시 계산</pre>
+        <dl class="metrics algo-formulas">
+          <div><dt>ratio</dt><dd><code>max(short_cost / short_left, long_cost / long_left)</code><span>한 단위가 남은 quota에서 차지하는 비율, 더 빠듯한 쪽 기준</span></dd></div>
+          <div><dt>efficiency</dt><dd><code>value / ratio</code><span>quota 소모 대비 얻는 가치</span></dd></div>
+          <div><dt>urgent</dt><dd><code>deadline &lt; 후보 AI의 가장 이른 reset</code><span>quota가 다시 차기 전에 마감되는 작업</span></dd></div>
+        </dl>
+      </details>
       <article class="card" id="run-summary-card">
         <header class="card-head">
           <h3><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>배분 요약</h3>
           <span class="file-tag" id="run-time-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>현실 모드</span>
         </header>
         <dl class="metrics" id="assign-metrics" hidden></dl>
+        <div id="scenario-compare" hidden></div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg></span>
           <p>배분 실행을 누르세요</p>
@@ -242,7 +264,7 @@
       <article class="card" id="order-card">
         <header class="card-head">
           <h3><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>처리 순서</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>마감 임박 우선, 그 안에서 효율 높은 순</span>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>행을 누르면 그 단계의 선택 설명</span>
         </header>
         <div class="table-scroll" role="region" aria-label="처리 순서 표" tabindex="0" hidden>
           <table aria-label="처리 순서">
@@ -312,17 +334,6 @@
         </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg></span>
-          <p>배분 실행을 누르세요</p>
-        </div>
-      </article>
-      <article class="card" id="explain-card">
-        <header class="card-head">
-          <h3><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>처음 두 번의 선택 설명</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>이 시점 기준</span>
-        </header>
-        <pre class="explain-text" id="explain-text" hidden></pre>
-        <div class="empty">
-          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg></span>
           <p>배분 실행을 누르세요</p>
         </div>
       </article>

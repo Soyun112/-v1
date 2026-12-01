@@ -25,7 +25,8 @@ const state = {
   lastRun: null,
   stale: false,
   form: { type: null, value: null },
-  busy: 0
+  busy: 0,
+  compare: {}
 };
 
 const worker = new Worker("./worker.js");
@@ -245,6 +246,7 @@ function setBusy(delta) {
   state.busy += delta;
   const busy = state.busy > 0;
   runButton.disabled = busy || !state.ai.length;
+  for (const id of ["scenario-demo", "scenario-max"]) document.getElementById(id).disabled = busy || !state.ai.length;
   for (const button of document.querySelectorAll("[data-verify], [data-basic]")) {
     button.disabled = busy || (button.dataset.basic && button.dataset.basic !== "example" && !state.lastRun);
   }
@@ -494,8 +496,21 @@ function renderValueChoices() {
   }));
 }
 
+function setTaskDefaults(force) {
+  const units = document.getElementById("task-units");
+  const deadline = document.getElementById("task-deadline");
+  if (force || units.value === "") units.value = "1";
+  if (force) delete deadline.dataset.touched;
+  if (baseTime() && !deadline.dataset.touched) {
+    const next = new Date(baseInput.value);
+    next.setDate(next.getDate() + 1);
+    deadline.value = inputTime(next);
+  }
+}
+
 function resetTaskForm() {
   document.getElementById("task-form").reset();
+  setTaskDefaults(true);
   state.form.type = null;
   state.form.value = null;
   for (const b of document.querySelectorAll("#task-type button, #task-value button")) b.setAttribute("aria-pressed", "false");
@@ -538,6 +553,33 @@ function submitTask(event) {
   markStale();
 }
 
+function renderCompare() {
+  const box = document.getElementById("scenario-compare");
+  const labels = [["demo", "시연 시나리오 (데모 값)"], ["max", "최대치 비교 (전부 최대치)"]].filter(([key]) => state.compare[key]);
+  if (!labels.length) {
+    box.hidden = true;
+    return;
+  }
+  box.replaceChildren(el("p", "table-note", "시연 버튼으로 실행한 결과 비교 (기준 시각·예시 작업 같음, 잔여량만 다름)"),
+    simpleTable("시나리오 비교", ["시나리오", "기준 시각", "총가치", "배분 작업 수", "미처리 작업 수", "사용 AI 수", "사용 AI"],
+      labels.map(([key, name]) => {
+        const c = state.compare[key];
+        return row([name, c.now, c.total, String(c.assigned), String(c.unassigned), String(c.aiUsed), c.ais.join(", ")]);
+      })));
+  box.hidden = false;
+}
+
+async function runScenario(mode) {
+  baseInput.value = "2026-12-01T14:00";
+  checkBaseTime();
+  state.tasks = exampleToTasks();
+  document.getElementById("tasks-note").textContent = `예시 작업 ${state.tasks.length}개를 불러왔습니다.`;
+  setQuotaMode(mode);
+  setTaskDefaults(false);
+  renderTasks();
+  await runAllocation(mode);
+}
+
 function renderRun() {
   const r = state.lastRun;
   const summaryParts = cardParts(document.getElementById("run-summary-card"));
@@ -552,7 +594,44 @@ function renderRun() {
 
   const orderParts = cardParts(document.getElementById("order-card"));
   if (!r.order.length) showEmpty(orderParts, "배분된 작업 없음");
-  else fillTable(orderParts, r.order, (o) => row([String(o.no), `${o.id} ${o.name}`, urgentFlag(o.urgent), o.ratio, o.eff, o.ai, o.units], o.urgent));
+  else {
+    const rows = [];
+    r.order.forEach((o, i) => {
+      const detailId = `step-${o.no}`;
+      const toggle = el("button", "row-toggle");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-controls", detailId);
+      toggle.setAttribute("aria-label", `${o.no}번째 선택 설명 펼치기`);
+      toggle.append(el("span", "row-toggle-mark", "▸"), document.createTextNode(String(o.no)));
+      const tr = row([toggle, `${o.id} ${o.name}`, urgentFlag(o.urgent), o.ratio, o.eff, o.ai, o.units], o.urgent);
+      tr.classList.add("step-row");
+      const detail = el("tr", "step-detail");
+      detail.id = detailId;
+      detail.hidden = true;
+      const td = el("td");
+      td.colSpan = 7;
+      td.append(el("pre", "explain-text", r.steps[i] || "설명 없음"));
+      detail.append(td);
+      const flip = () => {
+        const open = toggle.getAttribute("aria-expanded") !== "true";
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.setAttribute("aria-label", `${o.no}번째 선택 설명 ${open ? "접기" : "펼치기"}`);
+        detail.hidden = !open;
+      };
+      toggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        flip();
+      });
+      tr.addEventListener("click", (event) => {
+        if (!event.target.closest("button")) flip();
+      });
+      rows.push(tr, detail);
+    });
+    orderParts.tbody.replaceChildren(...rows);
+    orderParts.table.hidden = false;
+    orderParts.empty.hidden = true;
+  }
 
   const assignParts = cardParts(document.getElementById("assign-card"));
   if (!r.assign.length) showEmpty(assignParts, "배분된 작업 없음");
@@ -561,16 +640,7 @@ function renderRun() {
   const quotaParts = cardParts(document.getElementById("quota-card"));
   fillTable(quotaParts, r.quota, (q) => row([q.id, q.sBefore, q.sAfter, q.lBefore, q.lAfter, q.used ? "O" : ""]));
 
-  const explain = document.getElementById("explain-text");
-  const explainParts = cardParts(document.getElementById("explain-card"));
-  if (r.explain.trim()) {
-    explain.textContent = r.explain.replace(/^\n+/, "");
-    explain.hidden = false;
-    explainParts.empty.hidden = true;
-  } else {
-    explain.hidden = true;
-    showEmpty(explainParts, "배정된 작업이 없습니다");
-  }
+  renderCompare();
 
   const unParts = cardParts(document.getElementById("unassigned-card"));
   const counts = REASONS.map((reason) => [reason, `${r.unassigned.filter((u) => u.reason === reason).length}건`]);
@@ -637,7 +707,7 @@ function checkAllQuota() {
   return ok;
 }
 
-async function runAllocation() {
+async function runAllocation(label) {
   clearServerErrors();
   if (!checkBaseTime()) {
     baseInput.focus();
@@ -664,6 +734,16 @@ async function runAllocation() {
       return;
     }
     state.lastRun = r;
+    if (label) {
+      state.compare[label] = {
+        now: r.now,
+        total: r.total,
+        assigned: r.assignedTasks,
+        unassigned: r.unassignedTasks,
+        aiUsed: r.aiUsed,
+        ais: r.quota.filter((q) => q.used).map((q) => q.id)
+      };
+    }
     state.stale = false;
     state.urgent = new Map(r.tasks.map((t) => [t.id, t.urgent]));
     setStatus(`배분 완료 (기준 시각 ${r.now}): 총가치 ${r.total}, 처리하지 못한 작업 ${r.unassignedTasks}개`);
@@ -848,6 +928,7 @@ function renderFileState(counts) {
 
 async function start() {
   baseInput.value = inputTime(new Date());
+  setTaskDefaults(true);
   renderValueChoices();
   renderStateInfo();
   let texts;
@@ -890,9 +971,15 @@ async function start() {
 
 baseInput.addEventListener("input", () => {
   checkBaseTime();
+  setTaskDefaults(false);
   markStale();
 });
-runButton.addEventListener("click", runAllocation);
+runButton.addEventListener("click", () => runAllocation());
+document.getElementById("scenario-demo").addEventListener("click", () => runScenario("demo"));
+document.getElementById("scenario-max").addEventListener("click", () => runScenario("max"));
+document.getElementById("task-deadline").addEventListener("input", (event) => {
+  event.target.dataset.touched = "1";
+});
 for (const button of document.querySelectorAll("[data-quota-mode]")) {
   button.addEventListener("click", () => setQuotaMode(button.dataset.quotaMode));
 }
