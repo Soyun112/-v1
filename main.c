@@ -1011,9 +1011,13 @@ static int candReasonM(const Instance *in, Blocked bl, int t, int a, int mask)
     return R_NONE;
 }
 
+static double amountOf(const Instance *in, int t, int a, int mask, int integer);
+
 static int candReason(const Instance *in, Blocked bl, int t, int a)
 {
-    return candReasonM(in, bl, t, a, SIDE_BOTH);
+    int r = candReasonM(in, bl, t, a, SIDE_BOTH);
+    if (r == R_NONE && amountOf(in, t, a, SIDE_BOTH, 1) < 1.0) return R_QUOTA;
+    return r;
 }
 
 static double ratioOfM(const Instance *in, int t, int a, int mask)
