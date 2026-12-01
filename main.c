@@ -1,4 +1,9 @@
-﻿#define _CRT_SECURE_NO_WARNINGS
+﻿// AI 사용 quota(세션·주간 한도)를 보고 과제 작업을 여러 AI에 나눠 맡기는 배분 프로그램
+// 현실 모드: 여러 AI, quota 두 종류, 정수 단위로 urgent 작업을 먼저 고르는 greedy heuristic
+// 기본 모드: AI 하나·자원 하나에 대한 fractional knapsack (efficiency순, 마지막만 소수 배분)
+// 검증: brute force·DP와의 달성률 비교, tie-break 고정 테스트, 반례, 실행 시간 측정
+
+#define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,18 +26,25 @@
 #define MAX_FIELD 32
 #define LINE_LEN 1024
 #define PATH_LEN 300
+// 시각 없음(CSV의 -1)을 나타내는 값
 #define TIME_NONE INT_MIN
 #define DEFAULT_NOW "2026-12-01 14:00"
 #define DEFAULT_DIR "data"
+// 실수 비교 허용 오차
 #define EPS 1e-9
+// ratio가 0일 때의 efficiency (무한대 취급)
 #define EFF_INF 1e18
 #define EXPLAIN_LEN 8192
 
+// 후보 제외 이유이자 미배분 이유
 enum { R_NONE, R_NO_AI, R_QUOTA, R_UNKNOWN, R_PAST };
 enum { MODE_BASIC, MODE_REAL };
+// cost 상태: 사용 가능 / 모름(-1 또는 0) / 불가(-2)
 enum { COST_OK, COST_UNKNOWN, COST_UNABLE };
+// quota 종류 비트: 세션(short)=1, 주간(long)=2
 enum { SIDE_NONE = 0, SIDE_S = 1, SIDE_L = 2, SIDE_BOTH = 3 };
 
+// AI 계정 하나: 고정 정보(한도·주기) + 현재 잔여·reset 시각 (분, 기준 시각 = 0)
 typedef struct {
     char id[32];
     char service[32];
@@ -47,9 +59,11 @@ typedef struct {
     char note[128];
     double sLimit, sLeft, lLimit, lLeft;
     int sReset, lReset;
+    // 배분 전 잔여
     double sLeft0, lLeft0;
 } AI;
 
+// 작업 유형 (types.csv 한 행)
 typedef struct {
     int id;
     char code[16];
@@ -57,12 +71,14 @@ typedef struct {
     char unit[32];
 } TaskType;
 
+// 유형×AI 조합: grade(2 추천, 1 가능, 0 불가)와 단위당 cost (-1 모름, -2 불가)
 typedef struct {
     int grade;
     char label[16];
     double sCost, lCost;
 } Profile;
 
+// 작업 하나: value = 단위당 가치(중요도), left = 아직 배분 안 된 단위
 typedef struct {
     char id[16];
     char name[96];
@@ -78,6 +94,7 @@ typedef struct {
     int reason;
 } Task;
 
+// 배분 입력 전체 (AI, 유형, profile, 작업, 기준 시각)
 typedef struct {
     AI ai[MAX_AI];
     int nAi;
@@ -90,6 +107,7 @@ typedef struct {
     int now;
 } Instance;
 
+// 배분 기록 한 줄 (선택 시점의 ratio·efficiency 포함)
 typedef struct {
     int taskIdx, aiIdx;
     double amount, sAfter, lAfter;
@@ -97,6 +115,7 @@ typedef struct {
     int urgent;
 } Assign;
 
+// 배분 결과 + 1단위도 못 받아 제외된 (작업, AI) 목록
 typedef struct {
     Assign a[MAX_ASSIGN];
     int n;
@@ -108,13 +127,16 @@ typedef struct {
     int nBlock;
 } Result;
 
+// 1단위도 못 받아 제외된 (작업, AI) 표시
 typedef unsigned char Blocked[MAX_TASK][MAX_AI];
 
+// 무작위 비교 한 회의 결과
 typedef struct {
     int no;
     double greedy, ignore, best, rate, rateIgnore;
 } Verify;
 
+// CSV 파일을 헤더 이름으로 읽는 reader
 typedef struct {
     FILE *fp;
     char path[PATH_LEN];
@@ -150,6 +172,7 @@ static const char *PROF_COLS[] = { "type_code", "ai_id", "grade", "?grade_label"
     "?measured", "?target", "?source" };
 static const char *TASK_COLS[] = { "task_id", "name", "subject", "type_code", "units", "value", "deadline" };
 
+// 크기 제한 복사, UTF-8 글자 중간에서 잘리지 않게 끝을 맞춤
 static void copyStr(char *dst, size_t size, const char *src)
 {
     size_t n;
@@ -158,11 +181,13 @@ static void copyStr(char *dst, size_t size, const char *src)
     dst[size - 1] = '\0';
     n = strlen(dst);
     if (src[n] != '\0') {
+        // 잘린 위치가 continuation byte(10xxxxxx)면 글자 시작까지 뒤로
         while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;
         dst[n] = '\0';
     }
 }
 
+// 앞뒤 공백·개행 제거
 static char *trim(char *s)
 {
     char *e;
@@ -173,12 +198,14 @@ static char *trim(char *s)
     return s;
 }
 
+// UTF-8 BOM(EF BB BF) 건너뜀
 static char *skipBom(char *s)
 {
     if ((unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB && (unsigned char)s[2] == 0xBF) return s + 3;
     return s;
 }
 
+// 한 줄 읽기, 버퍼보다 긴 줄은 나머지를 버리고 2 반환
 static int readLine(FILE *fp, char *buf, int size)
 {
     size_t len;
@@ -195,6 +222,7 @@ static int readLine(FILE *fp, char *buf, int size)
     return cut ? 2 : 1;
 }
 
+// CSV 한 줄을 필드로 분리 (따옴표 안 쉼표, "" 이스케이프 처리)
 static int splitCsv(char *line, char **f, int max)
 {
     int n = 0;
@@ -241,6 +269,7 @@ static int splitCsv(char *line, char **f, int max)
     return n;
 }
 
+// 문자열 전체가 숫자일 때만 성공
 static int parseNum(const char *s, double *out)
 {
     char *end;
@@ -253,6 +282,7 @@ static int parseNum(const char *s, double *out)
     return 1;
 }
 
+// 정수만 허용
 static int parseInt(const char *s, int *out)
 {
     double v;
@@ -262,6 +292,7 @@ static int parseInt(const char *s, int *out)
     return 1;
 }
 
+// 0 이상 또는 -1(모름/없음), -2(불가)만 허용
 static int parseQuota(const char *s, double *out)
 {
     double v;
@@ -271,11 +302,13 @@ static int parseQuota(const char *s, double *out)
     return 1;
 }
 
+// 윤년 판정
 static int isLeap(int y)
 {
     return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
 }
 
+// 월별 일수
 static int daysInMonth(int y, int m)
 {
     static const int d[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
@@ -283,6 +316,7 @@ static int daysInMonth(int y, int m)
     return d[m - 1];
 }
 
+// 그레고리력 날짜 → 1970-01-01 기준 일수
 static long long daysFromCivil(int y, int m, int d)
 {
     long long yy = y - (m <= 2 ? 1 : 0);
@@ -293,6 +327,7 @@ static long long daysFromCivil(int y, int m, int d)
     return era * 146097 + doe - 719468;
 }
 
+// "YYYY-MM-DD HH:MM" → 절대 분
 static int parseAbsTime(const char *s, long long *out)
 {
     int y, mo, d, h, mi, n = 0;
@@ -306,6 +341,7 @@ static int parseAbsTime(const char *s, long long *out)
     return 1;
 }
 
+// 기준 시각부터의 상대 분, "-1"이면 TIME_NONE
 static int parseTime(const char *s, int *out)
 {
     long long a, r;
@@ -320,6 +356,7 @@ static int parseTime(const char *s, int *out)
     return 1;
 }
 
+// 남은 시간 표시 (N일 N시간 / N시간 N분)
 static void fmtRemain(int rel, char *buf, size_t n)
 {
     int d, h, m;
@@ -339,6 +376,7 @@ static void fmtRemain(int rel, char *buf, size_t n)
     else snprintf(buf, n, "%d분", m);
 }
 
+// reset 시각 표시용 "MM-DD HH:MM"
 static void fmtShortTime(const char *raw, int rel, char *buf, size_t n)
 {
     if (rel == TIME_NONE) {
@@ -349,6 +387,7 @@ static void fmtShortTime(const char *raw, int rel, char *buf, size_t n)
     else copyStr(buf, n, raw);
 }
 
+// 수치 표시: -1 → 모름, -2 → 불가
 static void fmtNum(double v, char *buf, size_t n)
 {
     if (v == -1.0) copyStr(buf, n, "모름");
@@ -356,18 +395,21 @@ static void fmtNum(double v, char *buf, size_t n)
     else snprintf(buf, n, "%g", v);
 }
 
+// 한도 표시: -1 → 없음
 static void fmtLimit(double limit, char *buf, size_t n)
 {
     if (limit == -1.0) copyStr(buf, n, "없음");
     else fmtNum(limit, buf, n);
 }
 
+// 잔여 표시: 그 쪽 한도가 없으면 -
 static void fmtLeft(double limit, double left, char *buf, size_t n)
 {
     if (limit == -1.0) copyStr(buf, n, "-");
     else fmtNum(left, buf, n);
 }
 
+// UTF-8 한 글자 디코드, 바이트 수 반환
 static int utf8Next(const unsigned char *s, int *cp)
 {
     if (s[0] < 0x80) {
@@ -390,6 +432,7 @@ static int utf8Next(const unsigned char *s, int *cp)
     return 1;
 }
 
+// 한글·CJK·전각 문자는 화면 폭 2
 static int charWidth(int cp)
 {
     if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
@@ -397,6 +440,7 @@ static int charWidth(int cp)
     return 1;
 }
 
+// 화면 폭 기준으로 자르고 공백을 채워 표 칸 출력
 static void printCell(const char *s, int w, int right)
 {
     const unsigned char *p = (const unsigned char *)s;
@@ -415,6 +459,7 @@ static void printCell(const char *s, int w, int right)
     putchar(' ');
 }
 
+// 표 구분선
 static void printRule(int w)
 {
     int i;
@@ -422,6 +467,7 @@ static void printRule(int w)
     putchar('\n');
 }
 
+// ai_id → 인덱스
 static int findAi(const Instance *in, const char *id)
 {
     int i;
@@ -430,6 +476,7 @@ static int findAi(const Instance *in, const char *id)
     return -1;
 }
 
+// type_code → 인덱스
 static int findType(const Instance *in, const char *code)
 {
     int i;
@@ -438,16 +485,19 @@ static int findType(const Instance *in, const char *code)
     return -1;
 }
 
+// mask에 세션이 포함되고 세션 한도가 있을 때만 세션 quota 사용
 static int useS(const AI *a, int mask)
 {
     return (mask & SIDE_S) && a->sLimit != -1.0;
 }
 
+// mask에 주간이 포함되고 주간 한도가 있을 때만 주간 quota 사용
 static int useL(const AI *a, int mask)
 {
     return (mask & SIDE_L) && a->lLimit != -1.0;
 }
 
+// 사용하는 quota 쪽 cost 상태: -2 하나라도 있으면 불가, -1 또는 0이면 모름
 static int costStateM(const AI *a, const Profile *p, int mask)
 {
     int st = COST_OK;
@@ -462,11 +512,13 @@ static int costStateM(const AI *a, const Profile *p, int mask)
     return st;
 }
 
+// 세션·주간 모두 보는 cost 상태
 static int costState(const AI *a, const Profile *p)
 {
     return costStateM(a, p, SIDE_BOTH);
 }
 
+// CSV 경고 출력, 그 행은 건너뜀
 static void warnRow(const CsvReader *r, const char *msg, const char *val)
 {
     g_warn++;
@@ -475,6 +527,7 @@ static void warnRow(const CsvReader *r, const char *msg, const char *val)
     printf(" -> 이 행은 건너뜁니다\n");
 }
 
+// CSV 경고만 출력, 행은 사용
 static void warnInfo(const CsvReader *r, const char *msg, const char *val)
 {
     g_warn++;
@@ -483,6 +536,7 @@ static void warnInfo(const CsvReader *r, const char *msg, const char *val)
     printf("\n");
 }
 
+// 헤더에서 필요한 열 위치를 찾음, '?'로 시작하는 열은 선택 열
 static int csvOpen(CsvReader *r, const char *dir, const char *name, const char **cols, int nCols)
 {
     char *h[MAX_FIELD];
@@ -527,6 +581,7 @@ static int csvOpen(CsvReader *r, const char *dir, const char *name, const char *
     return 1;
 }
 
+// 다음 데이터 행 (빈 줄·너무 긴 줄 건너뜀)
 static int csvNext(CsvReader *r)
 {
     int rc;
@@ -543,6 +598,7 @@ static int csvNext(CsvReader *r)
     return 0;
 }
 
+// 요청한 k번째 열 값, 열이 없으면 ""
 static const char *csvGet(const CsvReader *r, int k)
 {
     int c = r->col[k];
@@ -550,6 +606,7 @@ static const char *csvGet(const CsvReader *r, int k)
     return r->f[c];
 }
 
+// 파일 닫기
 static void csvClose(CsvReader *r)
 {
     if (r->fp != NULL) fclose(r->fp);
@@ -559,6 +616,7 @@ static void csvClose(CsvReader *r)
 static void civilFromDays(long long z, int *y, int *m, int *d);
 static void fmtAbsTime(int rel, char *buf, size_t n);
 
+// 주기 문자열 4h/5h/1d/1w/1mo → 분, mo는 개월 수로
 static int parseWindow(const char *w, int *num, int *month)
 {
     char *end;
@@ -577,6 +635,7 @@ static int parseWindow(const char *w, int *num, int *month)
     return 1;
 }
 
+// 기본 reset = 기준 시각 + 주기 (상대 분), rel이 NULL이면 형식 검사만
 static int windowEnd(const char *w, int *rel)
 {
     int num, month, y, m, d;
@@ -590,6 +649,7 @@ static int windowEnd(const char *w, int *rel)
     days = g_baseAbs >= 0 ? g_baseAbs / 1440 : -((-g_baseAbs + 1439) / 1440);
     mins = g_baseAbs - days * 1440;
     civilFromDays(days, &y, &m, &d);
+    // 개월 단위는 달력으로 더하고, 그 달에 없는 날이면 말일로
     m += num;
     y += (m - 1) / 12;
     m = (m - 1) % 12 + 1;
@@ -599,6 +659,7 @@ static int windowEnd(const char *w, int *rel)
     return 1;
 }
 
+// 세션은 short_window, 주간은 long_window로 기본 reset 계산
 static int defaultReset(const AI *a, int longSide)
 {
     int rel;
@@ -606,6 +667,7 @@ static int defaultReset(const AI *a, int longSide)
     return rel;
 }
 
+// 한쪽 quota의 잔여·reset 지정, 배분 전 잔여(left0)도 같이 맞춤
 static void setQuota(AI *a, int longSide, double left, int rel)
 {
     char buf[24];
@@ -621,6 +683,7 @@ static void setQuota(AI *a, int longSide, double left, int rel)
     }
 }
 
+// 한도가 있는 쪽은 잔여 = 한도, reset = 기본값
 static void setQuotaMax(AI *a)
 {
     if (a->sLimit == -1.0) setQuota(a, 0, -1.0, TIME_NONE);
@@ -629,6 +692,7 @@ static void setQuotaMax(AI *a)
     else setQuota(a, 1, a->lLimit, defaultReset(a, 1));
 }
 
+// ai.csv 읽기: 한도·주기 같은 고정 정보만 사용, 잔여는 최대치로 시작
 static int loadAi(const char *dir, Instance *in)
 {
     CsvReader r;
@@ -671,6 +735,7 @@ static int loadAi(const char *dir, Instance *in)
     return in->nAi;
 }
 
+// types.csv 읽기
 static int loadTypes(const char *dir, Instance *in)
 {
     CsvReader r;
@@ -692,6 +757,7 @@ static int loadTypes(const char *dir, Instance *in)
     return in->nType;
 }
 
+// profiles.csv 읽기: 유형×AI의 grade와 단위당 cost (소수 허용)
 static int loadProfiles(const char *dir, Instance *in)
 {
     CsvReader r;
@@ -721,6 +787,7 @@ static int loadProfiles(const char *dir, Instance *in)
     return in->nProf;
 }
 
+// tasks.csv 읽기 (예시 작업)
 static int loadTasks(const char *dir, Instance *in)
 {
     CsvReader r;
@@ -763,11 +830,13 @@ static int loadTasks(const char *dir, Instance *in)
     return in->nTask;
 }
 
+// AI·유형·profile을 임시로 읽고 모두 성공할 때만 반영, 작업 목록은 비움
 static int loadAll(const char *dir)
 {
     Instance *in = &g_tmp;
     int i, j, nA, nT, nP;
     memset(in, 0, sizeof(*in));
+    // profile이 없는 조합은 grade -1, cost -2(불가)
     for (i = 0; i < MAX_TYPE; i++)
         for (j = 0; j < MAX_AI; j++) {
             in->prof[i][j].grade = -1;
@@ -802,6 +871,7 @@ static int loadAll(const char *dir)
     return 1;
 }
 
+// AI 계정 표
 static void printAiTable(const Instance *in)
 {
     int i;
@@ -851,6 +921,7 @@ static void printAiTable(const Instance *in)
     printf("세션 = 짧은 주기 한도, 주간 = 긴 주기 한도. '없음' = 그 쪽 한도 없음(-1), '모름' = 알 수 없음(-1)\n");
 }
 
+// 작업 유형 표
 static void printTypeTable(const Instance *in)
 {
     int i;
@@ -874,6 +945,7 @@ static void printTypeTable(const Instance *in)
     printRule(54);
 }
 
+// 유형×AI grade 표와 cost 상세
 static void printProfileTable(const Instance *in)
 {
     int i, j, nUnknown = 0;
@@ -924,6 +996,7 @@ static void printProfileTable(const Instance *in)
     printf("필요한 소모량이 모름·불가·0이라 후보에서 빠질 조합: %d개\n", nUnknown);
 }
 
+// 작업 목록 표
 static void printTaskTable(const Instance *in)
 {
     int i;
@@ -964,6 +1037,7 @@ static void printTaskTable(const Instance *in)
     printRule(100);
 }
 
+// 버퍼 끝에 이어서 printf
 static void appendf(char *buf, size_t size, const char *fmt, ...)
 {
     size_t len = strlen(buf);
@@ -974,11 +1048,13 @@ static void appendf(char *buf, size_t size, const char *fmt, ...)
     va_end(ap);
 }
 
+// 부동소수 오차로 생긴 0 근처 값을 0으로
 static double cleanZero(double v)
 {
     return fabs(v) < EPS ? 0.0 : v;
 }
 
+// 남은 단위가 있고 마감이 지나지 않은 작업 (마감 지남은 여기서 먼저 걸러짐)
 static int isActive(const Instance *in, int t)
 {
     const Task *tk = &in->task[t];
@@ -987,6 +1063,8 @@ static int isActive(const Instance *in, int t)
     return 1;
 }
 
+// (작업, AI) 후보 제외 이유, mask = 볼 quota 쪽 (기본 모드는 한쪽만)
+// 순서: grade 0 → 한도·cost -2(불가) → cost -1(모름) → 잔여 -2/-1/0 → 이미 막힌 쌍
 static int candReasonM(const Instance *in, Blocked bl, int t, int a, int mask)
 {
     const AI *ai = &in->ai[a];
@@ -1013,40 +1091,51 @@ static int candReasonM(const Instance *in, Blocked bl, int t, int a, int mask)
 
 static double amountOf(const Instance *in, int t, int a, int mask, int integer);
 
+// 현실 모드 후보 판정 (세션·주간 모두). 전체 제외 순서:
+// 마감 지남(isActive) → grade 0·cost -2 → cost -1 → 잔여 부족 → 1단위도 못 받음
 static int candReason(const Instance *in, Blocked bl, int t, int a)
 {
     int r = candReasonM(in, bl, t, a, SIDE_BOTH);
+    // floor(min(남은 단위, left/cost)) < 1 이면 "남은 한도 부족"으로 제외
     if (r == R_NONE && amountOf(in, t, a, SIDE_BOTH, 1) < 1.0) return R_QUOTA;
     return r;
 }
 
+// ratio = max(short_cost/short_left, long_cost/long_left)
+// 한 단위가 잔여 quota의 몇 %를 쓰는지, 두 쪽 중 더 빠듯한 쪽이 기준
 static double ratioOfM(const Instance *in, int t, int a, int mask)
 {
     const AI *ai = &in->ai[a];
     const Profile *p = &in->prof[in->task[t].typeIdx][a];
     double r = 0.0, x;
     if (useS(ai, mask)) {
+        // 세션 쪽 비율
         x = p->sCost / ai->sLeft;
         if (x > r) r = x;
     }
     if (useL(ai, mask)) {
+        // 주간 쪽 비율
         x = p->lCost / ai->lLeft;
         if (x > r) r = x;
     }
     return r;
 }
 
+// 현실 모드 ratio (세션·주간 모두)
 static double ratioOf(const Instance *in, int t, int a)
 {
     return ratioOfM(in, t, a, SIDE_BOTH);
 }
 
+// efficiency = value / ratio (단위당 가치를 quota 소모 비율로 나눔)
 static double effOf(const Instance *in, int t, double ratio)
 {
     if (ratio <= EPS) return EFF_INF;
     return in->task[t].value / ratio;
 }
 
+// tie-break용 단독 부담: AI a만 처리할 수 있는 다른 작업들의 (남은 단위 × ratio) 합
+// 값이 크면 그 AI를 아껴야 하므로 동률일 때 덜 쓰임
 static double exclusiveLoad(const Instance *in, Blocked bl, int a, int except)
 {
     double sum = 0.0;
@@ -1060,11 +1149,14 @@ static double exclusiveLoad(const Instance *in, Blocked bl, int a, int except)
                 n++;
                 only = b;
             }
+        // 후보가 a 하나뿐인 작업만 합산
         if (n == 1 && only == a) sum += in->task[u].left * ratioOf(in, u, a);
     }
     return sum;
 }
 
+// 작업 t에 배정할 AI 선택: grade 2(추천) 먼저, 후보가 없을 때만 grade 1(가능)
+// 같은 grade 안에서 ratio 최소, tie-break는 exclusiveLoad 작은 쪽 → 그래도 같으면 입력 순서
 static int chooseAi(const Instance *in, Blocked bl, int t, double *ratio)
 {
     int g, a, best;
@@ -1075,11 +1167,13 @@ static int chooseAi(const Instance *in, Blocked bl, int t, double *ratio)
             if (in->prof[in->task[t].typeIdx][a].grade != g) continue;
             if (candReason(in, bl, t, a) != R_NONE) continue;
             r = ratioOf(in, t, a);
+            // ratio가 더 작으면 교체
             if (best < 0 || r < br - EPS) {
                 best = a;
                 br = r;
                 bload = -1.0;
             } else if (fabs(r - br) <= EPS) {
+                // ratio 동률: 단독 부담이 더 작을 때만 교체 (같으면 먼저 나온 AI 유지)
                 if (bload < 0) bload = exclusiveLoad(in, bl, best, t);
                 l = exclusiveLoad(in, bl, a, t);
                 if (l < bload - EPS) {
@@ -1089,6 +1183,7 @@ static int chooseAi(const Instance *in, Blocked bl, int t, double *ratio)
                 }
             }
         }
+        // 이 grade에서 찾으면 아래 grade는 보지 않음
         if (best >= 0) {
             if (ratio != NULL) *ratio = br;
             return best;
@@ -1097,6 +1192,7 @@ static int chooseAi(const Instance *in, Blocked bl, int t, double *ratio)
     return -1;
 }
 
+// 현재 후보 AI들의 가장 이른 reset 시각
 static int nextReset(const Instance *in, Blocked bl, int t)
 {
     int a, best = TIME_NONE;
@@ -1109,13 +1205,16 @@ static int nextReset(const Instance *in, Blocked bl, int t)
     return best;
 }
 
+// urgent = deadline < 후보 AI의 가장 이른 reset (quota가 다시 차기 전에 마감)
 static int isUrgent(const Instance *in, Blocked bl, int t)
 {
     int r = nextReset(in, bl, t);
+    // 마감이나 reset을 모르면 urgent 아님
     if (in->task[t].deadline == TIME_NONE || r == TIME_NONE) return 0;
     return in->task[t].deadline < r;
 }
 
+// 배분 가능 단위 = min(남은 단위, 잔여/cost), integer면 floor
 static double amountOf(const Instance *in, int t, int a, int mask, int integer)
 {
     const AI *ai = &in->ai[a];
@@ -1133,11 +1232,13 @@ static double amountOf(const Instance *in, int t, int a, int mask, int integer)
     return m < EPS ? 0.0 : m;
 }
 
+// 현실 모드 배분량 = floor(min(남은 단위, left/cost)), 세션·주간 모두 적용
 static int amountReal(const Instance *in, int t, int a)
 {
     return (int)amountOf(in, t, a, SIDE_BOTH, 1);
 }
 
+// 미배분 이유: 마감 지남 → 가능한 AI 없음 → cost 모름 → 한도 부족
 static int finalReason(const Instance *in, int t)
 {
     const Task *tk = &in->task[t];
@@ -1154,6 +1255,7 @@ static int finalReason(const Instance *in, int t)
     return R_QUOTA;
 }
 
+// 미배분 이유 문구
 static const char *reasonText(int r)
 {
     switch (r) {
@@ -1165,6 +1267,7 @@ static const char *reasonText(int r)
     }
 }
 
+// 후보 제외 이유 문구
 static const char *candText(int r)
 {
     switch (r) {
@@ -1175,18 +1278,21 @@ static const char *candText(int r)
     }
 }
 
+// efficiency 표시 (무한대는 "무한")
 static void fmtEff(double e, char *buf, size_t n)
 {
     if (e >= EFF_INF) copyStr(buf, n, "무한");
     else snprintf(buf, n, "%.2f", e);
 }
 
+// "cost/잔여=비율" 표시
 static void fmtSide(double limit, double cost, double left, char *buf, size_t n)
 {
     if (limit == -1.0) copyStr(buf, n, "-");
     else snprintf(buf, n, "%g/%g=%.4f", cost, left, cost / left);
 }
 
+// 한 번의 선택 과정을 글로 기록: 작업 비교 → AI 후보 비교 → 배분량
 static void explainStep(const Instance *in, Blocked bl, int bt, int ba, int k, char *buf, size_t size)
 {
     int t, a, nUrg = 0, g, nTie = 0;
@@ -1254,6 +1360,8 @@ static void explainStep(const Instance *in, Blocked bl, int bt, int ba, int k, c
     appendf(buf, size, ") 내림 = %d단위\n", amountReal(in, bt, ba));
 }
 
+// 현실 모드 greedy: 매 선택마다 남은 모든 작업의 AI·ratio·efficiency를 다시 계산해 하나 고름
+// useUrgent = 0이면 urgent 우선을 끈 비교용 greedy
 static void runRealEx(Instance *in, Result *res, int nExplain, int useUrgent)
 {
     int t, a;
@@ -1275,8 +1383,10 @@ static void runRealEx(Instance *in, Result *res, int nExplain, int useUrgent)
             if (!isActive(in, t)) continue;
             a = chooseAi(in, g_blocked, t, &r);
             if (a < 0) continue;
+            // 지금 잔여 기준으로 urgent 다시 판정
             u = useUrgent ? isUrgent(in, g_blocked, t) : 0;
             e = effOf(in, t, r);
+            // urgent 작업 먼저, 그 안에서 efficiency 최대 (동률이면 앞 작업)
             if (best < 0 || u > bu || (u == bu && e > be + EPS)) {
                 best = t;
                 bestAi = a;
@@ -1287,6 +1397,7 @@ static void runRealEx(Instance *in, Result *res, int nExplain, int useUrgent)
         }
         if (best < 0) break;
         amt = amountReal(in, best, bestAi);
+        // 1단위도 못 받으면 이 (작업, AI)만 막고 다시 고름
         if (amt < 1) {
             g_blocked[best][bestAi] = 1;
             res->blockT[res->nBlock] = best;
@@ -1299,6 +1410,7 @@ static void runRealEx(Instance *in, Result *res, int nExplain, int useUrgent)
             AI *ai = &in->ai[bestAi];
             const Profile *p = &in->prof[in->task[best].typeIdx][bestAi];
             Assign *as = &res->a[res->n++];
+            // 배분한 만큼 세션·주간 잔여 차감
             if (ai->sLimit != -1.0) ai->sLeft = cleanZero(ai->sLeft - amt * p->sCost);
             if (ai->lLimit != -1.0) ai->lLeft = cleanZero(ai->lLeft - amt * p->lCost);
             in->task[best].left = cleanZero(in->task[best].left - amt);
@@ -1314,15 +1426,18 @@ static void runRealEx(Instance *in, Result *res, int nExplain, int useUrgent)
         }
         if (res->n >= MAX_ASSIGN) break;
     }
+    // 끝까지 남은 작업의 미배분 이유 기록
     for (t = 0; t < in->nTask; t++)
         if (in->task[t].left > EPS) in->task[t].reason = finalReason(in, t);
 }
 
+// 현실 모드 (urgent 우선 켬)
 static void runReal(Instance *in, Result *res, int nExplain)
 {
     runRealEx(in, res, nExplain, 1);
 }
 
+// 처리 순서 표 (선택 시점의 ratio·efficiency)
 static void printOrderTable(const Instance *in, const Result *res)
 {
     int i;
@@ -1362,6 +1477,7 @@ static void printOrderTable(const Instance *in, const Result *res)
                in->ai[res->blockA[i]].id);
 }
 
+// 배분 결과 표
 static void printAssignTable(const Instance *in, const Result *res)
 {
     int i;
@@ -1394,6 +1510,7 @@ static void printAssignTable(const Instance *in, const Result *res)
     printRule(90);
 }
 
+// 미배분 작업 표
 static void printUnassignedTable(const Instance *in)
 {
     int t, n = 0;
@@ -1420,6 +1537,7 @@ static void printUnassignedTable(const Instance *in)
     printRule(66);
 }
 
+// AI별 배분 전/후 잔여 표
 static void printQuotaTable(const Instance *in)
 {
     int i;
@@ -1452,6 +1570,7 @@ static void printQuotaTable(const Instance *in)
     printRule(84);
 }
 
+// 메뉴 4: 입력 복사본으로 현실 모드 실행 후 결과 표 출력
 static void menuReal(void)
 {
     if (!g_loaded) {
@@ -1476,6 +1595,7 @@ static void menuReal(void)
     else printf("%s", g_explain);
 }
 
+// 기본 모드 계산 과정 (efficiency 정렬 순서, 단계별 배분량·남은 자원)
 typedef struct {
     int ai;
     int side;
@@ -1495,6 +1615,7 @@ static Instance g_exIn;
 static Result g_exRes;
 static BasicView g_exView;
 
+// 기본 모드 자원: 주간 한도가 있으면 주간, 없으면 세션
 static int sideOf(const AI *a)
 {
     if (a->lLimit != -1.0) return SIDE_L;
@@ -1502,6 +1623,7 @@ static int sideOf(const AI *a)
     return SIDE_NONE;
 }
 
+// 해당 쪽 잔여
 static double sideLeft(const AI *a, int side)
 {
     if (side == SIDE_L) return a->lLeft;
@@ -1509,6 +1631,7 @@ static double sideLeft(const AI *a, int side)
     return -1.0;
 }
 
+// 해당 쪽 단위당 cost
 static double sideCost(const Profile *p, int side)
 {
     if (side == SIDE_L) return p->lCost;
@@ -1516,6 +1639,7 @@ static double sideCost(const Profile *p, int side)
     return 0.0;
 }
 
+// 자원 이름
 static const char *sideName(int side)
 {
     if (side == SIDE_L) return "주간 잔여";
@@ -1523,6 +1647,8 @@ static const char *sideName(int side)
     return "한도 없음";
 }
 
+// 기본 모드 = fractional knapsack (AI 하나, 자원 하나)
+// efficiency(value/cost) 내림차순 정렬 후 앞에서부터 통째로, 자원이 모자라는 마지막 하나만 소수 배분
 static void runBasic(Instance *in, int a, Result *res, BasicView *v)
 {
     AI *ai = &in->ai[a];
@@ -1555,6 +1681,7 @@ static void runBasic(Instance *in, int a, Result *res, BasicView *v)
         v->eff[v->n] = v->cost[v->n] > EPS ? tk->value / v->cost[v->n] : EFF_INF;
         v->n++;
     }
+    // efficiency 내림차순 insertion sort (동률은 입력 순서 유지)
     for (i = 1; i < v->n; i++) {
         int ko = v->order[i];
         double kc = v->cost[i], ke = v->eff[i];
@@ -1572,6 +1699,7 @@ static void runBasic(Instance *in, int a, Result *res, BasicView *v)
         double amt;
         t = v->order[i];
         tk = &in->task[t];
+        // min(남은 단위, 남은 자원/cost), 내림 없음 → 마지막 작업은 소수 단위
         amt = amountOf(in, t, a, side, 0);
         if (amt > EPS) {
             Assign *as = &res->a[res->n++];
@@ -1596,12 +1724,14 @@ static void runBasic(Instance *in, int a, Result *res, BasicView *v)
     v->used = side == SIDE_NONE ? 0.0 : v->total - sideLeft(ai, side);
 }
 
+// 남은 자원 표시 (한도 없으면 무한)
 static void fmtRes(int side, double v, char *buf, size_t n)
 {
     if (side == SIDE_NONE) copyStr(buf, n, "무한");
     else snprintf(buf, n, "%.2f", v);
 }
 
+// 기본 모드 결과 표
 static void printBasic(const Instance *in, const Result *res, const BasicView *v)
 {
     int i, t, nEx = 0;
@@ -1686,6 +1816,7 @@ static void printBasic(const Instance *in, const Result *res, const BasicView *v
     printRule(64);
 }
 
+// 손 계산 확인용 고정 예제: 자원 10, 작업 A·B·C
 static void buildKnapsackExample(Instance *in)
 {
     static const char *ids[3] = { "A", "B", "C" };
@@ -1733,6 +1864,7 @@ static void buildKnapsackExample(Instance *in)
     in->now = 0;
 }
 
+// 손 계산 비교 표 한 줄
 static void printCompareRow(const char *step, const char *hand, const char *prog, int ok)
 {
     printCell(step, 8, 0);
@@ -1742,6 +1874,7 @@ static void printCompareRow(const char *step, const char *hand, const char *prog
     putchar('\n');
 }
 
+// 예제를 기본 모드로 풀고 손 계산 값과 단계별 비교
 static void runExample(void)
 {
     static const char *expId[3] = { "A", "B", "C" };
@@ -1796,6 +1929,7 @@ static void runExample(void)
     printf("결과: %s\n", okAll ? "손 계산과 프로그램 출력이 모두 일치합니다." : "일치하지 않는 단계가 있습니다.");
 }
 
+// 한 줄 입력 (앞뒤 공백 제거), EOF면 0
 static int readInput(const char *prompt, char *buf, int size)
 {
     int rc;
@@ -1807,6 +1941,7 @@ static int readInput(const char *prompt, char *buf, int size)
     return 1;
 }
 
+// 기준 시각 입력, 이후 모든 시각은 이 시각부터의 분
 static int inputNow(void)
 {
     char buf[64];
@@ -1824,6 +1959,7 @@ static int inputNow(void)
     }
 }
 
+// 메뉴 1: 데이터 불러오기
 static void menuLoad(void)
 {
     char buf[PATH_LEN];
@@ -1840,6 +1976,7 @@ static void menuLoad(void)
 #define VERIFY_SEED 20261201
 #define MAX_PAIR (MAX_TASK * MAX_AI)
 
+// brute force 상태: 후보 (작업, AI) 쌍 목록과 쌍별 배분량, 최고값
 static const Instance *g_bfIn;
 static int g_bfN;
 static int g_bfT[MAX_PAIR], g_bfA[MAX_PAIR];
@@ -1862,11 +1999,13 @@ static int g_randDone, g_tieDone, g_counterDone;
 static double g_cntReal[3], g_cntIgn[3];
 static int g_cntMissReal, g_cntMissIgn;
 
+// [lo, hi] 정수 난수
 static int rnd(int lo, int hi)
 {
     return lo + rand() % (hi - lo + 1);
 }
 
+// 모든 조합을 profile 없음(grade -1, cost -2)으로
 static void initProfiles(Instance *in)
 {
     int i, j;
@@ -1878,6 +2017,7 @@ static void initProfiles(Instance *in)
         }
 }
 
+// 테스트 입력용 AI 설정
 static void setAi(AI *a, const char *id, double sLimit, double sLeft, int sReset, double lLimit, double lLeft, int lReset)
 {
     memset(a, 0, sizeof(*a));
@@ -1892,6 +2032,7 @@ static void setAi(AI *a, const char *id, double sLimit, double sLeft, int sReset
     a->lLeft0 = a->lLeft;
 }
 
+// 테스트 입력용 작업 설정
 static void setTask(Instance *in, int t, const char *id, const char *name, int typeIdx, int units, double value, int deadline)
 {
     Task *tk = &in->task[t];
@@ -1906,6 +2047,7 @@ static void setTask(Instance *in, int t, const char *id, const char *name, int t
     tk->left = units;
 }
 
+// 테스트 입력용 profile 설정
 static void setProf(Instance *in, int ty, int a, int grade, double sCost, double lCost)
 {
     in->prof[ty][a].grade = grade;
@@ -1913,6 +2055,7 @@ static void setProf(Instance *in, int ty, int a, int grade, double sCost, double
     in->prof[ty][a].lCost = lCost;
 }
 
+// 무작위 입력: AI 2~3개, 작업 4~6개, 단위 1~3, 일부 cost 모름·마감 지남 포함
 static void genRandom(Instance *in)
 {
     int a, t;
@@ -1954,6 +2097,7 @@ static void genRandom(Instance *in)
     in->now = 0;
 }
 
+// 가지치기 상한: k번째 쌍 이후에도 배정될 수 있는 작업의 (남은 단위 × value) 합
 static double bfBound(int k)
 {
     double s = 0.0;
@@ -1963,6 +2107,7 @@ static double bfBound(int k)
     return s;
 }
 
+// brute force DFS: k번째 (작업, AI) 쌍에 0~최대 단위를 모두 시도해 정수 최적값을 찾음
 static void bfDfs(int k, double cur)
 {
     int t, a, x, mx;
@@ -1970,6 +2115,7 @@ static void bfDfs(int k, double cur)
     const Profile *p;
     double q;
     g_bfNodes++;
+    // 실행 시간 측정의 시간 제한 (g_bfLimit이 0이면 꺼짐)
     if (g_bfAbort) return;
     if (g_bfLimit != 0 && (g_bfNodes & 4095) == 0 && clock() > g_bfLimit) {
         g_bfAbort = 1;
@@ -1982,11 +2128,13 @@ static void bfDfs(int k, double cur)
         }
         return;
     }
+    // 가지치기: 지금 값 + 남은 상한이 현재 최고값 이하면 더 볼 필요 없음
     if (cur + bfBound(k) <= g_bfBest + EPS) return;
     t = g_bfT[k];
     a = g_bfA[k];
     ai = &g_bfIn->ai[a];
     p = &g_bfIn->prof[g_bfIn->task[t].typeIdx][a];
+    // 이 쌍의 최대 단위 = floor(min(남은 단위, 잔여/cost))
     mx = g_bfRem[t];
     if (ai->sLimit != -1.0) {
         q = floor(g_bfS[a] / p->sCost + EPS);
@@ -1996,6 +2144,7 @@ static void bfDfs(int k, double cur)
         q = floor(g_bfL[a] / p->lCost + EPS);
         if (q < mx) mx = (int)q;
     }
+    // 큰 배분부터 시도해 좋은 해를 빨리 찾음 (가지치기 효과)
     for (x = mx; x >= 0; x--) {
         g_bfRem[t] -= x;
         if (ai->sLimit != -1.0) g_bfS[a] -= x * p->sCost;
@@ -2009,6 +2158,7 @@ static void bfDfs(int k, double cur)
     g_bfX[k] = 0;
 }
 
+// 정수 최적값: 후보인 모든 (작업, AI) 쌍을 만들고 bfDfs 실행
 static double bruteForce(const Instance *in)
 {
     int t, a;
@@ -2040,6 +2190,7 @@ static double bruteForce(const Instance *in)
     return g_bfBest;
 }
 
+// AI 하나·자원 하나 입력으로 축소 (기본 모드·DP 비교용)
 static void reduceToOne(const Instance *src, int a, Instance *dst)
 {
     int ty, side;
@@ -2055,6 +2206,7 @@ static void reduceToOne(const Instance *src, int a, Instance *dst)
     }
 }
 
+// 상대 마감 표시
 static void fmtDeadline(int d, char *buf, size_t n)
 {
     if (d == TIME_NONE) copyStr(buf, n, "없음");
@@ -2062,6 +2214,7 @@ static void fmtDeadline(int d, char *buf, size_t n)
     else snprintf(buf, n, "+%d분", d);
 }
 
+// 작은 무작위 입력을 읽기 쉽게 출력
 static void printSmallInstance(const Instance *in)
 {
     int a, t;
@@ -2100,6 +2253,7 @@ static void printSmallInstance(const Instance *in)
     }
 }
 
+// 달성률 100% 미만 첫 사례의 greedy·brute force 배분 비교
 static void printFailDetail(void)
 {
     int i;
@@ -2119,11 +2273,14 @@ static void printFailDetail(void)
     printf("\n");
 }
 
+// 달성률 100% 판정
 static int isFull(double rate)
 {
     return fabs(rate - 1.0) < 1e-9;
 }
 
+// 미달 원인 분류: 마감무시 greedy가 100%면 urgent 우선 탓,
+// 둘 다 미달이면 정수 단위·선택 순서(heuristic 한계)
 static const char *causeText(const Verify *v)
 {
     if (isFull(v->rate)) return "";
@@ -2132,6 +2289,7 @@ static const char *causeText(const Verify *v)
     return "기타";
 }
 
+// 무작위 100회: 현실 모드 greedy, urgent 끈 greedy, brute force 비교
 static void verifyRandom(int showRows)
 {
     int i, shown = 0;
@@ -2184,6 +2342,7 @@ static void verifyRandom(int showRows)
         if (isFull(v->rateIgnore)) g_n100Ign++;
         if (g > best + EPS) g_nOver++;
         if (ig > best + EPS) g_nOverIgn++;
+        // 미달 원인 집계
         if (!isFull(v->rate)) {
             const char *c = causeText(v);
             if (strcmp(c, "마감 우선") == 0) g_causeDl++;
@@ -2194,6 +2353,7 @@ static void verifyRandom(int showRows)
             g_failNo = i + 1;
             g_vFail = g_vIn;
         }
+        // 기본 모드 확인: 한 AI로 줄인 입력에서 fractional 값 >= 정수 최적값
         a = i % g_vIn.nAi;
         reduceToOne(&g_vIn, a, &g_vRed);
         bfOne = bruteForce(&g_vRed);
@@ -2240,6 +2400,7 @@ static void verifyRandom(int showRows)
     if (g_failNo > 0) printFailDetail();
 }
 
+// tie-break 고정 입력: 두 AI의 T1 ratio 동률, 경우 A는 T2를 tie_x만 처리 가능
 static void buildTieCase(Instance *in, int caseB)
 {
     memset(in, 0, sizeof(*in));
@@ -2261,6 +2422,7 @@ static void buildTieCase(Instance *in, int caseB)
     in->now = 0;
 }
 
+// ratio 동률이면 exclusiveLoad 작은 AI, 그것도 같으면 입력 순서를 고르는지 확인
 static void verifyTie(void)
 {
     int c;
@@ -2299,6 +2461,7 @@ static void verifyTie(void)
     printf("  단독 부담 = 그 AI만 처리할 수 있는 남은 작업의 (남은 단위 x 소모 비율) 합. 경우 A: tie_x = 2 x 2/10 = 0.40\n");
 }
 
+// 반례 입력: urgent U와 efficiency 높은 F 중 현재 quota로는 하나만 가능
 static void buildCounterCase(Instance *in)
 {
     memset(in, 0, sizeof(*in));
@@ -2317,6 +2480,7 @@ static void buildCounterCase(Instance *in)
     in->now = 0;
 }
 
+// 배분 목록을 한 줄 문자열로
 static void listAssign(const Instance *in, const Result *res, char *buf, size_t n)
 {
     int i;
@@ -2326,6 +2490,8 @@ static void listAssign(const Instance *in, const Result *res, char *buf, size_t 
     if (res->n == 0) copyStr(buf, n, "없음");
 }
 
+// 반례 2차 평가: 1차 = 현재 quota로 배분,
+// 2차 = 가장 이른 reset에 quota가 한도로 다시 찬다고 보고 그 시각에 남은 작업 배분
 static void evalTwoPhase(int useUrgent, double *v1, double *v2, int *missed, char *s1, char *s2, size_t n)
 {
     int a, t, r = TIME_NONE;
@@ -2343,6 +2509,7 @@ static void evalTwoPhase(int useUrgent, double *v1, double *v2, int *missed, cha
     if (r != TIME_NONE) {
         for (a = 0; a < g_vP2.nAi; a++) {
             AI *x = &g_vP2.ai[a];
+            // 그 시각에 reset되는 쪽만 한도로 채움
             if (x->sLimit != -1.0 && x->sReset == r) {
                 x->sLeft = x->sLimit;
                 x->sReset = TIME_NONE;
@@ -2352,16 +2519,19 @@ static void evalTwoPhase(int useUrgent, double *v1, double *v2, int *missed, cha
                 x->lReset = TIME_NONE;
             }
         }
+        // 기준 시각을 reset으로 옮김 → 그 전에 마감인 작업은 2차에서 제외
         g_vP2.now = r;
         runRealEx(&g_vP2, &g_vRes2, 0, useUrgent);
         *v2 = g_vRes2.totalValue;
         listAssign(&g_vP2, &g_vRes2, s2, n);
     }
+    // 1차에서 urgent였는데 2차까지 끝나지 않은 작업 수
     *missed = 0;
     for (t = 0; t < g_vRun.nTask; t++)
         if (g_vRun.task[t].urgent && g_vP2.task[t].left > EPS) (*missed)++;
 }
 
+// urgent 우선 greedy가 마감 무시 greedy보다 나은 반례 확인
 static void verifyCounter(void)
 {
     double r1, r2, i1, i2;
@@ -2428,6 +2598,7 @@ static void verifyCounter(void)
 #define TIME_MIN_MS 200
 #define TIME_CASES 5
 
+// DP 표: dp[i][w] = 작업 i개까지, 자원 w로 얻는 최대 가치, take = 그때 고른 단위 수
 typedef struct {
     int n, W;
     int task[DP_MAX_N];
@@ -2440,11 +2611,13 @@ typedef struct {
     long long ops;
 } DpTable;
 
+// DP 비교 한 회의 결과
 typedef struct {
     int no, n, W, ok;
     double frac, dp, intg, rate;
 } DpRow;
 
+// 실행 시간 측정 한 행 (state: 0 측정, 1 시간 초과, 2 건너뜀)
 typedef struct {
     int n, state;
     double greedyMs, dpMs, bfMs, rate;
@@ -2459,12 +2632,15 @@ static Instance g_tIn[TIME_CASES], g_tRed[TIME_CASES];
 static int g_nTime, g_dpDone, g_timeDone, g_dpViol, g_dpEqual, g_dpExNo;
 static double g_dpAvg, g_dpMin;
 
+// bounded knapsack DP (AI 하나, 자원 하나, 정수 단위)
+// dp[i][w] = max_k(dp[i-1][w-k*c] + k*v), k = 0..min(u, w/c), 복잡도 O(n × U × W)
 static double dpSolve(const Instance *in, DpTable *d)
 {
     const AI *ai = &in->ai[0];
     int side = sideOf(ai), t, i, w, k;
     d->n = 0;
     d->ops = 0;
+    // 자원 W = 잔여를 정수로 내림
     d->W = side == SIDE_NONE ? 0 : (int)floor(sideLeft(ai, side) + EPS);
     if (d->W < 0) d->W = 0;
     if (d->W > DP_MAX_W) d->W = DP_MAX_W;
@@ -2472,10 +2648,12 @@ static double dpSolve(const Instance *in, DpTable *d)
         if (!isActive(in, t) || candReasonM(in, NULL, t, 0, side) != R_NONE) continue;
         d->task[d->n] = t;
         d->units[d->n] = (int)floor(in->task[t].left + EPS);
+        // cost는 정수라고 보고 반올림
         d->cost[d->n] = (int)floor(sideCost(&in->prof[in->task[t].typeIdx][0], side) + 0.5);
         d->value[d->n] = in->task[t].value;
         d->n++;
     }
+    // 작업 0개면 가치 0
     for (w = 0; w <= d->W; w++) {
         d->dp[0][w] = 0.0;
         d->take[0][w] = 0;
@@ -2486,6 +2664,7 @@ static double dpSolve(const Instance *in, DpTable *d)
         for (w = 0; w <= d->W; w++) {
             double best = d->dp[i - 1][w], cand;
             int bk = 0;
+            // k = 0(best 초기값)부터 자원이 허용하는 만큼까지 비교
             for (k = 1; k <= u && k * c <= w; k++) {
                 d->ops++;
                 cand = d->dp[i - 1][w - k * c] + k * v;
@@ -2498,6 +2677,7 @@ static double dpSolve(const Instance *in, DpTable *d)
             d->take[i][w] = bk;
         }
     }
+    // 역추적: dp[n][W]에서 take만큼 고르고 w를 줄이며 i를 내려감
     w = d->W;
     for (i = d->n; i >= 1; i--) {
         d->x[i - 1] = d->take[i][w];
@@ -2506,6 +2686,7 @@ static double dpSolve(const Instance *in, DpTable *d)
     return d->dp[d->n][d->W];
 }
 
+// 정수 greedy: efficiency순으로 floor(남은 자원/cost)만큼 넣고 다음으로 (되돌아가지 않음)
 static double intGreedy(const Instance *in, const BasicView *v, int *x, double *rem)
 {
     double r = v->total, sum = 0.0;
@@ -2523,6 +2704,7 @@ static double intGreedy(const Instance *in, const BasicView *v, int *x, double *
     return sum;
 }
 
+// DP 비교용 무작위 입력: 작업 4~10개, 단위 1~5, value 1~5, 정수 cost 1~8, 자원 10~60
 static void genDpCase(Instance *in)
 {
     int t, ty, W, units, value;
@@ -2549,6 +2731,7 @@ static void genDpCase(Instance *in)
     in->now = 0;
 }
 
+// 작업 인덱스 → DP 품목 번호
 static int itemOf(const DpTable *d, int task)
 {
     int j;
@@ -2557,6 +2740,7 @@ static int itemOf(const DpTable *d, int task)
     return -1;
 }
 
+// 정수 greedy < DP 사례를 DP 표·역추적·단위 비교로 설명
 static void printDpExample(void)
 {
     const Instance *in = &g_dpEx;
@@ -2658,6 +2842,7 @@ static void printDpExample(void)
     }
 }
 
+// 100회: fractional greedy >= DP >= 정수 greedy 확인, 정수 greedy/DP 달성률
 static void verifyDp(int showRows)
 {
     int i, bestW = INT_MAX, bestN = INT_MAX, xg[MAX_TASK], maxBound = 0, shown = 0;
@@ -2695,6 +2880,7 @@ static void verifyDp(int showRows)
         r->n = g_vIn.nTask;
         r->W = g_dpT.W;
         r->rate = r->dp > EPS ? r->intg / r->dp : 1.0;
+        // fractional은 상한, 정수 greedy는 실현 가능한 해 → 이 순서가 깨지면 오류
         r->ok = r->frac >= r->dp - 1e-6 && r->dp >= r->intg - 1e-6;
         for (j = 0; j < g_dpT.n; j++)
             if (g_dpT.units[j] > maxU) maxU = g_dpT.units[j];
@@ -2706,6 +2892,7 @@ static void verifyDp(int showRows)
         if (fabs(r->intg - r->dp) < 1e-6) g_dpEqual++;
         sum += r->rate;
         if (r->rate < g_dpMin) g_dpMin = r->rate;
+        // 설명용 사례: 정수 greedy < DP 중 자원이 가장 작은 것
         if (r->intg < r->dp - 1e-6 && (r->W < bestW || (r->W == bestW && r->n < bestN))) {
             bestW = r->W;
             bestN = r->n;
@@ -2749,6 +2936,7 @@ static void verifyDp(int showRows)
     if (g_dpExNo > 0) printDpExample();
 }
 
+// 실행 시간 측정용 입력: AI 3개(주간만 / 둘 다 / 세션만), 작업 n개, 단위 1~3
 static void genTimeCase(Instance *in, int n)
 {
     int a, t, ty, g, sc, lc, units, value, dl;
@@ -2792,11 +2980,13 @@ static void genTimeCase(Instance *in, int n)
     in->now = 0;
 }
 
+// 반복 실행 시간 → 1회당 ms
 static double msPer(clock_t el, int reps)
 {
     return reps > 0 ? (double)el * 1000.0 / CLOCKS_PER_SEC / reps : 0.0;
 }
 
+// greedy·DP·brute force 실행 시간 측정 (짧으면 반복 평균, brute force 10초 제한)
 static void verifyTime(void)
 {
     int i, c, reps, over = 0;
@@ -2850,6 +3040,7 @@ static void verifyTime(void)
             reps = 0;
             g_bfAbort = 0;
             st = clock();
+            // 이 시각을 넘으면 bfDfs 중단
             g_bfLimit = st + (clock_t)TIME_LIMIT_SEC * CLOCKS_PER_SEC;
             do {
                 for (c = 0; c < TIME_CASES && !g_bfAbort; c++) {
@@ -2894,6 +3085,7 @@ static void verifyTime(void)
     g_timeDone = 1;
 }
 
+// 메뉴 6: 검증 하위 메뉴
 static void menuVerify(void)
 {
     char buf[64];
@@ -2930,6 +3122,7 @@ static void menuVerify(void)
     }
 }
 
+// 메뉴 5: 기본 모드 (AI 하나 선택)
 static void menuBasic(void)
 {
     char buf[64], b[3][32];
@@ -2995,6 +3188,7 @@ static void menuBasic(void)
     printf("\n(기본 모드는 비교용입니다. 7번 결과 저장에는 4번 현실 모드 결과가 저장됩니다.)\n");
 }
 
+// 1970-01-01 기준 일수 → 그레고리력 날짜 (daysFromCivil의 역)
 static void civilFromDays(long long z, int *y, int *m, int *d)
 {
     long long era, doe, yoe, doy, mp;
@@ -3009,6 +3203,7 @@ static void civilFromDays(long long z, int *y, int *m, int *d)
     *y = (int)(yoe + era * 400 + (*m <= 2 ? 1 : 0));
 }
 
+// 상대 분 → "YYYY-MM-DD HH:MM", TIME_NONE은 "-1"
 static void fmtAbsTime(int rel, char *buf, size_t n)
 {
     long long abs, days, mins;
@@ -3024,6 +3219,7 @@ static void fmtAbsTime(int rel, char *buf, size_t n)
     snprintf(buf, n, "%04d-%02d-%02d %02d:%02d", y, m, d, (int)(mins / 60), (int)(mins % 60));
 }
 
+// output 폴더에 UTF-8 BOM으로 새 CSV
 static FILE *csvCreate(const char *name, char *path, size_t n)
 {
     FILE *fp;
@@ -3033,6 +3229,7 @@ static FILE *csvCreate(const char *name, char *path, size_t n)
     return fp;
 }
 
+// 쉼표·따옴표·개행이 있으면 따옴표로 감싸고 "는 ""로
 static void csvField(FILE *fp, const char *s, int last)
 {
     if (strpbrk(s, ",\"\r\n") != NULL) {
@@ -3048,6 +3245,7 @@ static void csvField(FILE *fp, const char *s, int last)
     fputs(last ? "\r\n" : ",", fp);
 }
 
+// 수치 필드
 static void csvNum(FILE *fp, double v, int last)
 {
     char b[48];
@@ -3055,17 +3253,20 @@ static void csvNum(FILE *fp, double v, int last)
     csvField(fp, b, last);
 }
 
+// 항목,값 한 행
 static void csvRow2(FILE *fp, const char *k, const char *v)
 {
     csvField(fp, k, 0);
     csvField(fp, v, 1);
 }
 
+// 한도 없는 쪽은 -1로 저장
 static double leftOrNone(double limit, double left)
 {
     return limit == -1.0 ? -1.0 : left;
 }
 
+// result_assign.csv
 static int saveAssign(const Instance *in, const Result *res)
 {
     char path[PATH_LEN];
@@ -3086,6 +3287,7 @@ static int saveAssign(const Instance *in, const Result *res)
     return res->n;
 }
 
+// result_unassigned.csv
 static int saveUnassigned(const Instance *in)
 {
     char path[PATH_LEN];
@@ -3104,6 +3306,7 @@ static int saveUnassigned(const Instance *in)
     return n;
 }
 
+// result_tasks.csv
 static int saveTasks(const Instance *in)
 {
     char path[PATH_LEN], d[32];
@@ -3126,6 +3329,7 @@ static int saveTasks(const Instance *in)
     return in->nTask;
 }
 
+// result_quota.csv
 static int saveQuota(const Instance *in)
 {
     char path[PATH_LEN];
@@ -3145,11 +3349,13 @@ static int saveQuota(const Instance *in)
     return in->nAi;
 }
 
+// 백분율 문자열
 static void fmtPct(double r, char *buf, size_t n)
 {
     snprintf(buf, n, "%.2f%%", r * 100.0);
 }
 
+// result_verify.csv
 static int saveVerify(void)
 {
     char path[PATH_LEN], b[32];
@@ -3172,6 +3378,7 @@ static int saveVerify(void)
     return g_nVerify;
 }
 
+// result_summary.csv (배분 결과 + 검증 통계)
 static int saveSummary(const Instance *in, const Result *res)
 {
     char path[PATH_LEN], b[256];
@@ -3248,6 +3455,7 @@ static int saveSummary(const Instance *in, const Result *res)
     return rows;
 }
 
+// input_quota.csv: 이번 배분에 쓴 잔여·reset (ai.csv 열 이름)
 static int saveInputQuota(const Instance *in)
 {
     char path[PATH_LEN], d[32];
@@ -3273,6 +3481,7 @@ static int saveInputQuota(const Instance *in)
     return in->nAi;
 }
 
+// input_tasks.csv: 이번 배분에 쓴 작업 (tasks.csv 형식)
 static int saveInputTasks(const Instance *in)
 {
     char path[PATH_LEN], d[32];
@@ -3295,6 +3504,7 @@ static int saveInputTasks(const Instance *in)
     return in->nTask;
 }
 
+// result_dp.csv
 static int saveDp(void)
 {
     char path[PATH_LEN], b[32];
@@ -3318,6 +3528,7 @@ static int saveDp(void)
     return N_TEST;
 }
 
+// result_time.csv
 static int saveTime(void)
 {
     char path[PATH_LEN], b[32];
@@ -3342,6 +3553,7 @@ static int saveTime(void)
     return g_nTime;
 }
 
+// 저장 결과 한 줄
 static void reportSave(const char *name, int rows)
 {
     printCell(name, 24, 0);
@@ -3349,6 +3561,7 @@ static void reportSave(const char *name, int rows)
     else printf("%4d행 (헤더 제외)\n", rows);
 }
 
+// 메뉴 7: 결과·입력값·검증 CSV 저장
 static void menuSave(void)
 {
     if (!g_loaded) {
@@ -3388,6 +3601,7 @@ static void menuSave(void)
 
 #define MAX_UNITS 20
 
+// y/n 입력, 틀리면 다시 물음
 static int askYesNo(const char *prompt, int *yes)
 {
     char buf[64];
@@ -3405,6 +3619,7 @@ static int askYesNo(const char *prompt, int *yes)
     }
 }
 
+// 숫자 입력: 범위·정수 검사, Enter면 기본값
 static int askNumber(const char *prompt, double lo, double hi, int integer, int hasDef, double def, double *out)
 {
     char buf[64];
@@ -3425,6 +3640,7 @@ static int askNumber(const char *prompt, double lo, double hi, int integer, int 
     }
 }
 
+// 시각 입력: 기준 시각 이후, hi가 있으면 기준 시각 + 주기 이하
 static int askTime(const char *prompt, int hi, int hasDef, int def, int *out)
 {
     char buf[64], lim[24];
@@ -3454,6 +3670,7 @@ static int askTime(const char *prompt, int hi, int hasDef, int def, int *out)
     }
 }
 
+// 비어 있지 않고 길이 제한 안의 문자열 입력
 static int askText(const char *prompt, char *dst, size_t size)
 {
     char buf[256];
@@ -3468,11 +3685,13 @@ static int askText(const char *prompt, char *dst, size_t size)
     }
 }
 
+// 데모 잔여 한 줄 (-1 = 해당 없음)
 typedef struct {
     const char *id;
     double s, l;
 } DemoQuota;
 
+// 발표용 데모: claude 세션·gemini 0, gpt 주간 4 → urgent와 quota 부족이 나오는 값
 static const DemoQuota DEMO_QUOTA[] = {
     { "claude_paid", 0, 40 },
     { "gpt_paid", -1, 4 },
@@ -3483,6 +3702,7 @@ static const DemoQuota DEMO_QUOTA[] = {
     { "canva_free", -1, 15 },
 };
 
+// y(전부 최대치) / n(직접 입력) / d(데모 값) 선택
 static int askQuotaMode(int *mode)
 {
     char buf[64];
@@ -3496,6 +3716,7 @@ static int askQuotaMode(int *mode)
     }
 }
 
+// 전부 최대치로 둔 뒤 데모 값 적용 (한도를 넘으면 한도로), reset은 기본값
 static void applyDemoQuota(AI *list, int n)
 {
     int i, k;
@@ -3511,6 +3732,7 @@ static void applyDemoQuota(AI *list, int n)
     }
 }
 
+// 메뉴 2: 잔여·reset 입력 (복사본에 받고 끝까지 입력되면 반영)
 static void menuQuota(void)
 {
     static AI tmp[MAX_AI];
@@ -3558,6 +3780,7 @@ static void menuQuota(void)
     printAiTable(&g_data);
 }
 
+// 쓰이지 않은 가장 작은 T01, T02 ... id
 static void nextTaskId(char *id, size_t n)
 {
     int k, t, used;
@@ -3570,6 +3793,7 @@ static void nextTaskId(char *id, size_t n)
     }
 }
 
+// tasks.csv의 예시 작업으로 목록 교체
 static void loadExampleTasks(void)
 {
     int yes, n;
@@ -3592,6 +3816,7 @@ static void loadExampleTasks(void)
     printTaskTable(&g_data);
 }
 
+// 작업 직접 추가: 작업명 → 과목 → 유형 → 단위 수 → 중요도 → 마감
 static void addTask(void)
 {
     Task t;
@@ -3629,6 +3854,7 @@ static void addTask(void)
     printf("추가했습니다: %s %s (%s, %s %d단위, 중요도 %g, 마감 %s)\n", t.id, t.name, t.subject, ty->name, t.units, t.value, t.deadlineStr);
 }
 
+// 작업 하나 삭제
 static void deleteTask(void)
 {
     char prompt[64];
@@ -3648,6 +3874,7 @@ static void deleteTask(void)
     g_assigned = 0;
 }
 
+// 작업 전부 삭제
 static void clearTasks(void)
 {
     char prompt[64];
@@ -3663,6 +3890,7 @@ static void clearTasks(void)
     printf("작업을 모두 지웠습니다.\n");
 }
 
+// 메뉴 3: 작업 입력 하위 메뉴
 static void menuTasks(void)
 {
     char buf[64];
@@ -3698,6 +3926,7 @@ static void menuTasks(void)
     }
 }
 
+// 메인 메뉴
 static void printMenu(void)
 {
     printf("\n===== AI 사용 한도 기반 과제 작업 배분 =====\n");
@@ -3713,6 +3942,7 @@ static void printMenu(void)
     printf("0. 종료\n");
 }
 
+// 기준 시각 입력 후 메인 메뉴 반복
 int main(void)
 {
     char buf[64];
