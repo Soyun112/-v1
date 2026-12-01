@@ -1195,7 +1195,7 @@ static void explainStep(const Instance *in, Blocked bl, int bt, int ba, int k, c
     const Task *tk = &in->task[bt];
     const AI *ai = &in->ai[ba];
     const Profile *p = &in->prof[tk->typeIdx][ba];
-    appendf(buf, size, "\n[선택 %d] 남은 작업 비교 (마감 임박 우선, 그 안에서 효율 높은 순)\n", k);
+    appendf(buf, size, "\n[선택 %d] (이 시점 기준) 남은 작업 비교 (마감 임박 우선, 그 안에서 효율 높은 순)\n", k);
     for (t = 0; t < in->nTask; t++) {
         double r;
         int c;
@@ -1328,16 +1328,16 @@ static void printOrderTable(const Instance *in, const Result *res)
     int i;
     char b[5][128];
     printf("\n[1. 처리 순서]\n");
-    printRule(98);
+    printRule(102);
     printCell("순서", 4, 1);
     printCell("작업", 34, 0);
     printCell("마감임박", 8, 0);
     printCell("소모비율", 8, 1);
-    printCell("효율", 8, 1);
+    printCell("선택시점효율", 12, 1);
     printCell("배정AI", 15, 0);
     printCell("단위", 4, 1);
     putchar('\n');
-    printRule(98);
+    printRule(102);
     for (i = 0; i < res->n; i++) {
         const Assign *as = &res->a[i];
         const Task *t = &in->task[as->taskIdx];
@@ -1350,12 +1350,13 @@ static void printOrderTable(const Instance *in, const Result *res)
         printCell(b[1], 34, 0);
         printCell(as->urgent ? "예" : "아니오", 8, 0);
         printCell(b[2], 8, 1);
-        printCell(b[3], 8, 1);
+        printCell(b[3], 12, 1);
         printCell(in->ai[as->aiIdx].id, 15, 0);
         printCell(b[4], 4, 1);
         putchar('\n');
     }
-    printRule(98);
+    printRule(102);
+    printf("  매 선택마다 잔여량을 반영해 효율을 다시 계산하므로 전체 순서는 내림차순이 아닐 수 있음\n");
     for (i = 0; i < res->nBlock; i++)
         printf("  * %s: %s의 남은 한도로는 1단위도 배분할 수 없어 이 작업의 후보에서 제외\n", in->task[res->blockT[i]].id,
                in->ai[res->blockA[i]].id);
