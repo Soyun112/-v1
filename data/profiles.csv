@@ -1,46 +1,36 @@
 type_code,ai_id,grade,grade_label,short_cost,long_cost,measured,target,source
-research,claude_paid,2,추천,8,3,X,O,테스트용 임시값
-research,claude_free,1,가능,4,-1,X,O,테스트용 임시값
-research,gpt_paid,1,가능,5,-1,X,O,테스트용 임시값
-research,gpt_free,1,가능,2,-1,X,O,테스트용 임시값
-research,gemini_school,2,추천,10,-1,X,O,테스트용 임시값
-research,liner_free,2,추천,-1,3,X,O,테스트용 임시값
-research,perplexity_free,2,추천,1,-1,X,O,테스트용 임시값
-research,manus_free,1,가능,50,100,X,O,테스트용 임시값
-research,canva_free,0,불가,-2,-2,X,X,테스트용 임시값
-summary,claude_paid,1,가능,-1,-1,X,O,테스트용 임시값
-summary,claude_free,1,가능,-1,-1,X,O,테스트용 임시값
-summary,gpt_paid,1,가능,-1,-1,X,O,테스트용 임시값
-summary,gpt_free,0,불가,-2,-2,X,X,테스트용 임시값
-summary,gemini_school,1,가능,-1,-1,X,O,테스트용 임시값
-summary,liner_free,1,가능,-1,-1,X,O,테스트용 임시값
-summary,perplexity_free,0,불가,-2,-2,X,X,테스트용 임시값
-summary,manus_free,0,불가,-2,-2,X,X,테스트용 임시값
-summary,canva_free,0,불가,-2,-2,X,X,테스트용 임시값
-doc,claude_paid,2,추천,10,4,X,O,테스트용 임시값
-doc,claude_free,1,가능,3,-1,X,O,테스트용 임시값
-doc,gpt_paid,2,추천,4,-1,X,O,테스트용 임시값
-doc,gpt_free,1,가능,2,-1,X,O,테스트용 임시값
-doc,gemini_school,2,추천,8,-1,X,O,테스트용 임시값
-doc,liner_free,0,불가,-2,-2,X,X,테스트용 임시값
-doc,perplexity_free,0,불가,-2,-2,X,X,테스트용 임시값
-doc,manus_free,1,가능,40,80,X,O,테스트용 임시값
-doc,canva_free,1,가능,-1,3,X,O,테스트용 임시값
-code,claude_paid,2,추천,12,5,X,O,테스트용 임시값
-code,claude_free,1,가능,4,-1,X,O,테스트용 임시값
-code,gpt_paid,2,추천,6,-1,X,O,테스트용 임시값
-code,gpt_free,1,가능,-1,-1,X,O,테스트용 임시값
-code,gemini_school,1,가능,12,-1,X,O,테스트용 임시값
-code,liner_free,0,불가,-2,-2,X,X,테스트용 임시값
-code,perplexity_free,0,불가,-2,-2,X,X,테스트용 임시값
-code,manus_free,1,가능,60,120,X,O,테스트용 임시값
-code,canva_free,0,불가,-2,-2,X,X,테스트용 임시값
-ppt,claude_paid,0,불가,-2,-2,X,X,테스트용 임시값
-ppt,claude_free,0,불가,-2,-2,X,X,테스트용 임시값
-ppt,gpt_paid,1,가능,-1,-1,X,O,테스트용 임시값
-ppt,gpt_free,0,불가,-2,-2,X,X,테스트용 임시값
-ppt,gemini_school,1,가능,-1,-1,X,O,테스트용 임시값
-ppt,liner_free,0,불가,-2,-2,X,X,테스트용 임시값
-ppt,perplexity_free,0,불가,-2,-2,X,X,테스트용 임시값
-ppt,manus_free,2,추천,80,150,X,O,테스트용 임시값
-ppt,canva_free,2,추천,-1,4,X,O,테스트용 임시값
+doc,claude_paid,2,추천,1.0,0.1667,O,O,3단계 실측 (공통+큰 합산 ÷4)
+research,claude_paid,1,가능,0.75,0.125,O,O,3단계 실측 (공통+큰 합산 ÷4)
+summary,claude_paid,2,추천,1.0,0.1667,O,O,3단계 실측 (공통+큰 합산 ÷4)
+code,claude_paid,2,추천,0.625,0.1042,O,O,"3단계 실측 (공통+큰 합산 ÷4), 코드 공통 1 미만→0.5"
+ppt,claude_paid,1,가능,1.25,0.2083,O,O,3단계 실측 (공통+큰 합산 ÷4)
+doc,gpt_paid,2,추천,-1,0.5,O,O,3단계 실측 (공통+큰 합산 ÷4)
+research,gpt_paid,2,추천,-1,0.5,O,O,3단계 실측 (공통+큰 합산 ÷4)
+summary,gpt_paid,2,추천,-1,0.5,O,O,3단계 실측 (공통+큰 합산 ÷4)
+code,gpt_paid,2,추천,-1,0.375,O,O,"3단계 실측 (공통+큰 합산 ÷4), 코드 공통 1 미만→0.5"
+ppt,gpt_paid,1,가능,-1,0.75,O,O,3단계 실측 (공통+큰 합산 ÷4)
+doc,gemini_school,2,추천,1,-1,O,O,질문 횟수 (B형)
+research,gemini_school,2,추천,1,-1,O,O,질문 횟수 (B형)
+summary,gemini_school,2,추천,1,-1,O,O,질문 횟수 (B형)
+code,gemini_school,2,추천,1,-1,O,O,질문 횟수 (B형)
+ppt,gemini_school,2,추천,1,-1,O,O,질문 횟수 (B형)
+doc,liner_free,1,가능,-1,-1,X,O,미측정
+research,liner_free,2,추천,-1,8,O,O,"3단계 실측, 잔여 8 전부 소모(8 이상 가능)"
+summary,liner_free,0,불가,-1,-1,X,X,요약 용도 아님
+code,liner_free,0,불가,-1,-1,X,X,초안
+ppt,liner_free,0,불가,-1,-1,X,X,초안
+doc,perplexity_free,1,가능,-1,-1,X,O,미측정
+research,perplexity_free,2,추천,1,-1,O,O,질문 횟수 (B형)
+summary,perplexity_free,1,가능,-1,-1,X,O,미측정
+code,perplexity_free,1,가능,-1,-1,X,O,미측정
+ppt,perplexity_free,0,불가,-1,-1,X,X,초안
+doc,manus_free,1,가능,-1,-1,X,O,미측정
+research,manus_free,1,가능,10,-1,O,O,3단계 실측 (총크레딧 605→595)
+summary,manus_free,1,가능,-1,-1,X,O,미측정
+code,manus_free,1,가능,-1,-1,X,O,미측정
+ppt,manus_free,1,가능,214,-1,O,O,3단계 실측 (총크레딧 819→605)
+doc,canva_free,1,가능,-1,-1,X,O,미측정
+research,canva_free,0,불가,-1,-1,X,X,초안
+summary,canva_free,0,불가,-1,-1,X,X,초안
+code,canva_free,0,불가,-1,-1,X,X,초안
+ppt,canva_free,2,추천,-1,20,O,O,3단계 실측 (월간 사용률 65→85%)

@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -133,7 +134,7 @@ static Verify g_verify[N_TEST];
 static int g_nVerify;
 static double g_matchRate, g_avgRate;
 static char g_counterText[1024];
-static int g_loaded, g_assigned, g_verified;
+static int g_loaded, g_assigned, g_verified, g_quotaSet;
 static long long g_baseAbs;
 static char g_nowStr[24];
 static char g_dataDir[PATH_LEN] = DEFAULT_DIR;
@@ -142,8 +143,8 @@ static Blocked g_blocked;
 static char g_explain[EXPLAIN_LEN];
 
 static const char *AI_COLS[] = { "ai_id", "service", "plan", "model", "measure_type", "unit",
-    "short_limit", "short_left", "short_window", "short_reset",
-    "long_limit", "long_left", "long_window", "long_reset", "?note" };
+    "short_limit", "?short_left", "short_window", "?short_reset",
+    "long_limit", "?long_left", "long_window", "?long_reset", "?note" };
 static const char *TYPE_COLS[] = { "type_id", "type_code", "name", "unit" };
 static const char *PROF_COLS[] = { "type_code", "ai_id", "grade", "?grade_label", "short_cost", "long_cost",
     "?measured", "?target", "?source" };
@@ -555,6 +556,79 @@ static void csvClose(CsvReader *r)
     r->fp = NULL;
 }
 
+static void civilFromDays(long long z, int *y, int *m, int *d);
+static void fmtAbsTime(int rel, char *buf, size_t n);
+
+static int parseWindow(const char *w, int *num, int *month)
+{
+    char *end;
+    long v;
+    if (w == NULL || *w == '\0') return 0;
+    v = strtol(w, &end, 10);
+    if (end == w || v < 1 || v > 1000) return 0;
+    *month = 0;
+    if (strcmp(end, "h") == 0) *num = (int)v * 60;
+    else if (strcmp(end, "d") == 0) *num = (int)v * 1440;
+    else if (strcmp(end, "w") == 0) *num = (int)v * 10080;
+    else if (strcmp(end, "mo") == 0) {
+        *num = (int)v;
+        *month = 1;
+    } else return 0;
+    return 1;
+}
+
+static int windowEnd(const char *w, int *rel)
+{
+    int num, month, y, m, d;
+    long long days, mins, abs;
+    if (!parseWindow(w, &num, &month)) return 0;
+    if (rel == NULL) return 1;
+    if (!month) {
+        *rel = num;
+        return 1;
+    }
+    days = g_baseAbs >= 0 ? g_baseAbs / 1440 : -((-g_baseAbs + 1439) / 1440);
+    mins = g_baseAbs - days * 1440;
+    civilFromDays(days, &y, &m, &d);
+    m += num;
+    y += (m - 1) / 12;
+    m = (m - 1) % 12 + 1;
+    if (d > daysInMonth(y, m)) d = daysInMonth(y, m);
+    abs = daysFromCivil(y, m, d) * 1440 + mins;
+    *rel = (int)(abs - g_baseAbs);
+    return 1;
+}
+
+static int defaultReset(const AI *a, int longSide)
+{
+    int rel;
+    if (!windowEnd(longSide ? a->lWindow : a->sWindow, &rel)) return TIME_NONE;
+    return rel;
+}
+
+static void setQuota(AI *a, int longSide, double left, int rel)
+{
+    char buf[24];
+    fmtAbsTime(rel, buf, sizeof(buf));
+    if (longSide) {
+        a->lLeft = a->lLeft0 = left;
+        a->lReset = rel;
+        copyStr(a->lResetStr, sizeof(a->lResetStr), buf);
+    } else {
+        a->sLeft = a->sLeft0 = left;
+        a->sReset = rel;
+        copyStr(a->sResetStr, sizeof(a->sResetStr), buf);
+    }
+}
+
+static void setQuotaMax(AI *a)
+{
+    if (a->sLimit == -1.0) setQuota(a, 0, -1.0, TIME_NONE);
+    else setQuota(a, 0, a->sLimit, defaultReset(a, 0));
+    if (a->lLimit == -1.0) setQuota(a, 1, -1.0, TIME_NONE);
+    else setQuota(a, 1, a->lLimit, defaultReset(a, 1));
+}
+
 static int loadAi(const char *dir, Instance *in)
 {
     CsvReader r;
@@ -582,34 +656,15 @@ static int loadAi(const char *dir, Instance *in)
         copyStr(a.measure, sizeof(a.measure), csvGet(&r, 4));
         copyStr(a.unit, sizeof(a.unit), csvGet(&r, 5));
         if (!parseQuota(csvGet(&r, 6), &a.sLimit)) { warnRow(&r, "short_limit 형식 오류", csvGet(&r, 6)); continue; }
-        if (!parseQuota(csvGet(&r, 7), &a.sLeft)) { warnRow(&r, "short_left 형식 오류", csvGet(&r, 7)); continue; }
         copyStr(a.sWindow, sizeof(a.sWindow), csvGet(&r, 8));
-        copyStr(a.sResetStr, sizeof(a.sResetStr), csvGet(&r, 9));
         if (!parseQuota(csvGet(&r, 10), &a.lLimit)) { warnRow(&r, "long_limit 형식 오류", csvGet(&r, 10)); continue; }
-        if (!parseQuota(csvGet(&r, 11), &a.lLeft)) { warnRow(&r, "long_left 형식 오류", csvGet(&r, 11)); continue; }
         copyStr(a.lWindow, sizeof(a.lWindow), csvGet(&r, 12));
-        copyStr(a.lResetStr, sizeof(a.lResetStr), csvGet(&r, 13));
         copyStr(a.note, sizeof(a.note), csvGet(&r, 14));
-        if (a.sLimit == -1.0) a.sLeft = -1.0;
-        if (a.lLimit == -1.0) a.lLeft = -1.0;
-        if (!parseTime(a.sResetStr, &a.sReset)) {
-            warnInfo(&r, "short_reset 형식 오류, 모름(-1)으로 처리합니다", a.sResetStr);
-            a.sReset = TIME_NONE;
-        }
-        if (!parseTime(a.lResetStr, &a.lReset)) {
-            warnInfo(&r, "long_reset 형식 오류, 모름(-1)으로 처리합니다", a.lResetStr);
-            a.lReset = TIME_NONE;
-        }
-        if (a.sReset != TIME_NONE && a.sReset <= 0) {
-            warnInfo(&r, "short_reset이 현재 시각 이전이라 모름(-1)으로 처리합니다", a.sResetStr);
-            a.sReset = TIME_NONE;
-        }
-        if (a.lReset != TIME_NONE && a.lReset <= 0) {
-            warnInfo(&r, "long_reset이 현재 시각 이전이라 모름(-1)으로 처리합니다", a.lResetStr);
-            a.lReset = TIME_NONE;
-        }
-        a.sLeft0 = a.sLeft;
-        a.lLeft0 = a.lLeft;
+        if (a.sLimit >= 0 && !windowEnd(a.sWindow, NULL))
+            warnInfo(&r, "short_window 형식 오류 (예: 4h, 5h, 1d, 1w, 1mo), 세션 재설정은 모름으로 처리합니다", a.sWindow);
+        if (a.lLimit >= 0 && !windowEnd(a.lWindow, NULL))
+            warnInfo(&r, "long_window 형식 오류 (예: 4h, 5h, 1d, 1w, 1mo), 주간 재설정은 모름으로 처리합니다", a.lWindow);
+        setQuotaMax(&a);
         in->ai[in->nAi++] = a;
     }
     csvClose(&r);
@@ -711,7 +766,7 @@ static int loadTasks(const char *dir, Instance *in)
 static int loadAll(const char *dir)
 {
     Instance *in = &g_tmp;
-    int i, j, nA, nT, nP, nK;
+    int i, j, nA, nT, nP;
     memset(in, 0, sizeof(*in));
     for (i = 0; i < MAX_TYPE; i++)
         for (j = 0; j < MAX_AI; j++) {
@@ -724,13 +779,12 @@ static int loadAll(const char *dir)
     nA = loadAi(dir, in);
     nT = loadTypes(dir, in);
     nP = (nA >= 0 && nT >= 0) ? loadProfiles(dir, in) : -1;
-    nK = (nT >= 0) ? loadTasks(dir, in) : -1;
-    if (nA < 0 || nT < 0 || nP < 0 || nK < 0) {
+    if (nA < 0 || nT < 0 || nP < 0) {
         printf("불러오기 실패: 파일을 확인하세요. 이전 데이터는 그대로 유지합니다.\n");
         return 0;
     }
-    if (nA == 0 || nT == 0 || nK == 0) {
-        printf("불러오기 실패: 유효한 AI, 유형, 작업이 각각 1개 이상 있어야 합니다.\n");
+    if (nA == 0 || nT == 0) {
+        printf("불러오기 실패: 유효한 AI와 유형이 각각 1개 이상 있어야 합니다.\n");
         return 0;
     }
     if (nP == 0) {
@@ -738,10 +792,13 @@ static int loadAll(const char *dir)
         g_warn++;
     }
     in->now = 0;
+    in->nTask = 0;
     g_data = *in;
     g_loaded = 1;
     g_assigned = 0;
-    printf("불러오기 완료: AI %d개, 유형 %d개, 프로필 %d개, 작업 %d개 (경고 %d건)\n", nA, nT, nP, nK, g_warn);
+    g_quotaSet = 0;
+    printf("불러오기 완료: AI %d개, 유형 %d개, 프로필 %d개 (경고 %d건)\n", nA, nT, nP, g_warn);
+    printf("잔여량은 최대치, 재설정은 기준 시각 + 주기로 두었습니다. 작업 목록은 비어 있습니다 (메뉴 2, 3에서 입력).\n");
     return 1;
 }
 
@@ -799,22 +856,22 @@ static void printTypeTable(const Instance *in)
     int i;
     char b[16];
     printf("\n[작업 유형]\n");
-    printRule(48);
+    printRule(54);
     printCell("id", 3, 1);
     printCell("type_code", 10, 0);
     printCell("이름", 14, 0);
-    printCell("단위", 16, 0);
+    printCell("단위", 22, 0);
     putchar('\n');
-    printRule(48);
+    printRule(54);
     for (i = 0; i < in->nType; i++) {
         snprintf(b, sizeof(b), "%d", in->type[i].id);
         printCell(b, 3, 1);
         printCell(in->type[i].code, 10, 0);
         printCell(in->type[i].name, 14, 0);
-        printCell(in->type[i].unit, 16, 0);
+        printCell(in->type[i].unit, 22, 0);
         putchar('\n');
     }
-    printRule(48);
+    printRule(54);
 }
 
 static void printProfileTable(const Instance *in)
@@ -905,14 +962,6 @@ static void printTaskTable(const Instance *in)
         putchar('\n');
     }
     printRule(100);
-}
-
-static void printAll(const Instance *in)
-{
-    printAiTable(in);
-    printTypeTable(in);
-    printProfileTable(in);
-    printTaskTable(in);
 }
 
 static void appendf(char *buf, size_t size, const char *fmt, ...)
@@ -1404,10 +1453,15 @@ static void menuReal(void)
         printf("먼저 1번으로 데이터를 불러오세요.\n");
         return;
     }
+    if (g_data.nTask == 0) {
+        printf("작업이 없습니다. 먼저 3번에서 작업을 입력하세요.\n");
+        return;
+    }
     g_work = g_data;
     runReal(&g_work, &g_result, 2);
     g_assigned = 1;
     printf("\n===== 현실 모드 배분 (기준 시각 %s, 현재 한도만 사용) =====\n", g_nowStr);
+    if (!g_quotaSet) printf("(잔여량을 입력하지 않아 모든 AI를 최대치로 계산합니다)\n");
     printOrderTable(&g_work, &g_result);
     printAssignTable(&g_work, &g_result);
     printUnassignedTable(&g_work);
@@ -1772,7 +1826,9 @@ static void menuLoad(void)
     if (buf[0] == '\0') copyStr(buf, sizeof(buf), DEFAULT_DIR);
     if (loadAll(buf)) {
         copyStr(g_dataDir, sizeof(g_dataDir), buf);
-        printAll(&g_data);
+        printAiTable(&g_data);
+        printTypeTable(&g_data);
+        printProfileTable(&g_data);
     }
 }
 
@@ -1787,6 +1843,8 @@ static int g_bfRem[MAX_TASK], g_bfLast[MAX_TASK];
 static double g_bfS[MAX_AI], g_bfL[MAX_AI];
 static double g_bfBest;
 static long long g_bfNodes;
+static int g_bfAbort;
+static clock_t g_bfLimit;
 
 static Instance g_vIn, g_vRun, g_vRed, g_vFail, g_vP2;
 static Result g_vRes, g_vRes2;
@@ -1907,6 +1965,11 @@ static void bfDfs(int k, double cur)
     const Profile *p;
     double q;
     g_bfNodes++;
+    if (g_bfAbort) return;
+    if (g_bfLimit != 0 && (g_bfNodes & 4095) == 0 && clock() > g_bfLimit) {
+        g_bfAbort = 1;
+        return;
+    }
     if (k == g_bfN) {
         if (cur > g_bfBest + EPS) {
             g_bfBest = cur;
@@ -2351,6 +2414,481 @@ static void verifyCounter(void)
              r1, r2, r1 + r2, rm, i1, i2, i1 + i2, im);
 }
 
+#define DP_SEED 20261202
+#define TIME_SEED 20261203
+#define DP_MAX_N MAX_TASK
+#define DP_MAX_W 200
+#define N_TIME 7
+#define TIME_LIMIT_SEC 10
+#define TIME_MIN_MS 200
+#define TIME_CASES 5
+
+typedef struct {
+    int n, W;
+    int task[DP_MAX_N];
+    int units[DP_MAX_N];
+    int cost[DP_MAX_N];
+    double value[DP_MAX_N];
+    double dp[DP_MAX_N + 1][DP_MAX_W + 1];
+    int take[DP_MAX_N + 1][DP_MAX_W + 1];
+    int x[DP_MAX_N];
+    long long ops;
+} DpTable;
+
+typedef struct {
+    int no, n, W, ok;
+    double frac, dp, intg, rate;
+} DpRow;
+
+typedef struct {
+    int n, state;
+    double greedyMs, dpMs, bfMs, rate;
+} TimeRow;
+
+static const int TIME_N[N_TIME] = { 4, 6, 8, 10, 12, 14, 16 };
+static DpTable g_dpT;
+static DpRow g_dpRows[N_TEST];
+static TimeRow g_timeRows[N_TIME];
+static Instance g_dpEx;
+static Instance g_tIn[TIME_CASES], g_tRed[TIME_CASES];
+static int g_nTime, g_dpDone, g_timeDone, g_dpViol, g_dpEqual, g_dpExNo;
+static double g_dpAvg, g_dpMin;
+
+static double dpSolve(const Instance *in, DpTable *d)
+{
+    const AI *ai = &in->ai[0];
+    int side = sideOf(ai), t, i, w, k;
+    d->n = 0;
+    d->ops = 0;
+    d->W = side == SIDE_NONE ? 0 : (int)floor(sideLeft(ai, side) + EPS);
+    if (d->W < 0) d->W = 0;
+    if (d->W > DP_MAX_W) d->W = DP_MAX_W;
+    for (t = 0; t < in->nTask && d->n < DP_MAX_N; t++) {
+        if (!isActive(in, t) || candReasonM(in, NULL, t, 0, side) != R_NONE) continue;
+        d->task[d->n] = t;
+        d->units[d->n] = (int)floor(in->task[t].left + EPS);
+        d->cost[d->n] = (int)floor(sideCost(&in->prof[in->task[t].typeIdx][0], side) + 0.5);
+        d->value[d->n] = in->task[t].value;
+        d->n++;
+    }
+    for (w = 0; w <= d->W; w++) {
+        d->dp[0][w] = 0.0;
+        d->take[0][w] = 0;
+    }
+    for (i = 1; i <= d->n; i++) {
+        int u = d->units[i - 1], c = d->cost[i - 1];
+        double v = d->value[i - 1];
+        for (w = 0; w <= d->W; w++) {
+            double best = d->dp[i - 1][w], cand;
+            int bk = 0;
+            for (k = 1; k <= u && k * c <= w; k++) {
+                d->ops++;
+                cand = d->dp[i - 1][w - k * c] + k * v;
+                if (cand > best + EPS) {
+                    best = cand;
+                    bk = k;
+                }
+            }
+            d->dp[i][w] = best;
+            d->take[i][w] = bk;
+        }
+    }
+    w = d->W;
+    for (i = d->n; i >= 1; i--) {
+        d->x[i - 1] = d->take[i][w];
+        w -= d->x[i - 1] * d->cost[i - 1];
+    }
+    return d->dp[d->n][d->W];
+}
+
+static double intGreedy(const Instance *in, const BasicView *v, int *x, double *rem)
+{
+    double r = v->total, sum = 0.0;
+    int i, k;
+    for (i = 0; i < v->n; i++) {
+        const Task *tk = &in->task[v->order[i]];
+        k = v->cost[i] > EPS ? (int)floor(r / v->cost[i] + EPS) : tk->units;
+        if (k > tk->units) k = tk->units;
+        if (k < 0) k = 0;
+        x[i] = k;
+        r = cleanZero(r - k * v->cost[i]);
+        sum += k * tk->value;
+    }
+    if (rem != NULL) *rem = r;
+    return sum;
+}
+
+static void genDpCase(Instance *in)
+{
+    int t, ty, W, units, value;
+    char id[16];
+    memset(in, 0, sizeof(*in));
+    initProfiles(in);
+    W = rnd(10, 60);
+    setAi(&in->ai[0], "dp_ai", -1, -1, TIME_NONE, W, W, TIME_NONE);
+    in->nAi = 1;
+    in->nTask = rnd(4, 10);
+    in->nType = in->nTask < MAX_TYPE ? in->nTask : MAX_TYPE;
+    for (ty = 0; ty < in->nType; ty++) {
+        in->type[ty].id = ty + 1;
+        snprintf(in->type[ty].code, sizeof(in->type[ty].code), "c%d", ty + 1);
+        setProf(in, ty, 0, 2, -1.0, rnd(1, 8));
+    }
+    for (t = 0; t < in->nTask; t++) {
+        ty = t < in->nType ? t : rnd(0, in->nType - 1);
+        units = rnd(1, 5);
+        value = rnd(1, 5);
+        snprintf(id, sizeof(id), "T%d", t + 1);
+        setTask(in, t, id, id, ty, units, value, TIME_NONE);
+    }
+    in->now = 0;
+}
+
+static int itemOf(const DpTable *d, int task)
+{
+    int j;
+    for (j = 0; j < d->n; j++)
+        if (d->task[j] == task) return j;
+    return -1;
+}
+
+static void printDpExample(void)
+{
+    const Instance *in = &g_dpEx;
+    const DpTable *d = &g_dpT;
+    int i, j, w, xg[MAX_TASK], usedD = 0, first = -1;
+    double dv, ig, rg, fr;
+    char b[6][32];
+    dv = dpSolve(in, &g_dpT);
+    g_vRun = *in;
+    runBasic(&g_vRun, 0, &g_vRes2, &g_vView);
+    fr = g_vRes2.totalValue;
+    ig = intGreedy(in, &g_vView, xg, &rg);
+    for (j = 0; j < d->n; j++) usedD += d->x[j] * d->cost[j];
+    printf("\n[정수 그리디 < DP 사례: 테스트 %d] (해당 사례 중 자원이 가장 작은 것)\n", g_dpExNo);
+    printf("  자원 W = %d, 작업 %d개\n", d->W, d->n);
+    printRule(46);
+    printCell("작업", 4, 0);
+    printCell("단위u", 6, 1);
+    printCell("가치v", 6, 1);
+    printCell("소모c", 6, 1);
+    printCell("효율v/c", 8, 1);
+    printCell("효율순위", 8, 1);
+    putchar('\n');
+    printRule(46);
+    for (j = 0; j < d->n; j++) {
+        int rank = 0;
+        for (i = 0; i < g_vView.n; i++)
+            if (g_vView.order[i] == d->task[j]) rank = i + 1;
+        snprintf(b[0], 32, "%d", d->units[j]);
+        snprintf(b[1], 32, "%g", d->value[j]);
+        snprintf(b[2], 32, "%d", d->cost[j]);
+        snprintf(b[3], 32, "%.3f", d->value[j] / d->cost[j]);
+        snprintf(b[4], 32, "%d", rank);
+        printCell(in->task[d->task[j]].id, 4, 0);
+        printCell(b[0], 6, 1);
+        printCell(b[1], 6, 1);
+        printCell(b[2], 6, 1);
+        printCell(b[3], 8, 1);
+        printCell(b[4], 8, 1);
+        putchar('\n');
+    }
+    printRule(46);
+    printf("\n  DP 표 dp[i][w] (행 i = 위 작업을 i번째까지 고려, 열 w = 쓸 수 있는 자원, 칸 = 최대 가치)\n");
+    printf("  %-6s", "i \\ w");
+    for (w = 0; w <= d->W; w++) printf("%4d", w);
+    putchar('\n');
+    for (i = 0; i <= d->n; i++) {
+        snprintf(b[0], 32, "%d %s", i, i == 0 ? "-" : in->task[d->task[i - 1]].id);
+        printf("  %-6s", b[0]);
+        for (w = 0; w <= d->W; w++) printf("%4g", d->dp[i][w]);
+        putchar('\n');
+    }
+    printf("  역추적: w = %d에서 시작해 i = %d..1 순으로 take[i][w]만큼 고르고 w -= 고른 단위 x c\n", d->W, d->n);
+    w = d->W;
+    printf("   ");
+    for (i = d->n; i >= 1; i--) {
+        printf(" %s: dp[%d][%d]에서 %d단위", in->task[d->task[i - 1]].id, i, w, d->x[i - 1]);
+        w -= d->x[i - 1] * d->cost[i - 1];
+        printf("%s", i > 1 ? " ->" : "\n");
+    }
+    printf("\n  [효율 순서로 비교]\n");
+    printRule(54);
+    printCell("작업", 4, 0);
+    printCell("효율", 6, 1);
+    printCell("정수그리디", 10, 1);
+    printCell("DP", 6, 1);
+    printCell("분할그리디", 10, 1);
+    printCell("차이", 8, 0);
+    putchar('\n');
+    printRule(54);
+    for (i = 0; i < g_vView.n; i++) {
+        int t = g_vView.order[i], k = itemOf(d, t), xd = k >= 0 ? d->x[k] : 0;
+        snprintf(b[0], 32, "%.3f", g_vView.eff[i]);
+        snprintf(b[1], 32, "%d", xg[i]);
+        snprintf(b[2], 32, "%d", xd);
+        snprintf(b[3], 32, "%.2f", g_vView.amt[i]);
+        printCell(in->task[t].id, 4, 0);
+        printCell(b[0], 6, 1);
+        printCell(b[1], 10, 1);
+        printCell(b[2], 6, 1);
+        printCell(b[3], 10, 1);
+        printCell(xg[i] != xd ? "다름" : "", 8, 0);
+        putchar('\n');
+        if (xg[i] != xd && first < 0) first = i;
+    }
+    printRule(54);
+    printf("  총가치: 분할 그리디 %g, DP %g, 정수 그리디 %g | 남은 자원: 정수 그리디 %g, DP %d\n", fr, dv, ig, rg, d->W - usedD);
+    printf("\n  [왜 다른가]\n");
+    printf("  - 정수 그리디는 효율 순서대로 넣을 수 있는 만큼 넣고 지나간다. 지나간 작업은 다시 보지 않는다.\n");
+    printf("  - 그 결과 남은 자원은 %g인데, 아직 덜 넣은 작업은 모두 1단위 소모가 이보다 커서 더 넣을 수 없다.\n", rg);
+    printf("    분할 그리디는 남은 자원 %g를 소수 단위로 채워 %g까지 가지만, 정수만 허용되면 이 몫이 버려진다.\n", rg, fr);
+    if (first >= 0) {
+        printf("  - DP는 모든 w에 대해 '이 작업을 k단위 넣으면' 을 다 비교하므로 단위 조합을 바꾼다:");
+        for (i = 0; i < g_vView.n; i++) {
+            int t = g_vView.order[i], k = itemOf(d, t), xd = k >= 0 ? d->x[k] : 0;
+            if (xg[i] != xd) printf(" %s %d->%d", in->task[t].id, xg[i], xd);
+        }
+        printf("\n    남는 자원을 %g -> %d로 줄여 가치가 %g 더 크다 (%g vs %g).\n", rg, d->W - usedD, dv - ig, dv, ig);
+    }
+}
+
+static void verifyDp(int showRows)
+{
+    int i, bestW = INT_MAX, bestN = INT_MAX, xg[MAX_TASK], maxBound = 0, shown = 0;
+    long long sumOps = 0, maxOps = 0;
+    double sum = 0.0;
+    char b[8][32];
+    srand(DP_SEED);
+    g_dpViol = g_dpEqual = g_dpExNo = 0;
+    g_dpMin = 1e9;
+    printf("\n[5. DP 비교] AI 하나, 자원 하나, 정수 단위 = 유계 배낭\n");
+    printf("  srand(%d), %d회, 작업 4~10개, 단위 1~5, 단위당 가치 1~5, 단위당 소모 1~8(정수), 자원 10~60\n", DP_SEED, N_TEST);
+    printf("  분할 그리디 = 기본 모드(소수 배분) / DP = dp[i][w] 정수 최적 / 정수 그리디 = 효율순으로 넣되 정수 단위로 내림\n");
+    printf("  점화식: dp[i][w] = max(k = 0..min(u_i, w / c_i)) { dp[i-1][w - k*c_i] + k*v_i },  dp[0][w] = 0\n");
+    printRule(86);
+    printCell("테스트", 6, 1);
+    printCell("작업수", 6, 1);
+    printCell("자원", 4, 1);
+    printCell("분할그리디", 10, 1);
+    printCell("DP최적", 8, 1);
+    printCell("정수그리디", 10, 1);
+    printCell("정수/DP", 8, 1);
+    printCell("순서성립", 8, 0);
+    putchar('\n');
+    printRule(86);
+    for (i = 0; i < N_TEST; i++) {
+        DpRow *r = &g_dpRows[i];
+        int j, maxU = 0, bound;
+        genDpCase(&g_vIn);
+        g_vRun = g_vIn;
+        runBasic(&g_vRun, 0, &g_vRes2, &g_vView);
+        r->frac = g_vRes2.totalValue;
+        r->dp = dpSolve(&g_vIn, &g_dpT);
+        r->intg = intGreedy(&g_vIn, &g_vView, xg, NULL);
+        r->no = i + 1;
+        r->n = g_vIn.nTask;
+        r->W = g_dpT.W;
+        r->rate = r->dp > EPS ? r->intg / r->dp : 1.0;
+        r->ok = r->frac >= r->dp - 1e-6 && r->dp >= r->intg - 1e-6;
+        for (j = 0; j < g_dpT.n; j++)
+            if (g_dpT.units[j] > maxU) maxU = g_dpT.units[j];
+        bound = g_dpT.n * maxU * g_dpT.W;
+        if (bound > maxBound) maxBound = bound;
+        sumOps += g_dpT.ops;
+        if (g_dpT.ops > maxOps) maxOps = g_dpT.ops;
+        if (!r->ok) g_dpViol++;
+        if (fabs(r->intg - r->dp) < 1e-6) g_dpEqual++;
+        sum += r->rate;
+        if (r->rate < g_dpMin) g_dpMin = r->rate;
+        if (r->intg < r->dp - 1e-6 && (r->W < bestW || (r->W == bestW && r->n < bestN))) {
+            bestW = r->W;
+            bestN = r->n;
+            g_dpExNo = i + 1;
+            g_dpEx = g_vIn;
+        }
+        if (i < showRows || !r->ok) {
+            if (i >= showRows && !shown) {
+                printf("  ... (%d번 이후는 순서가 어긋난 행만 표시)\n", showRows + 1);
+                shown = 1;
+            }
+            snprintf(b[0], 32, "%d", r->no);
+            snprintf(b[1], 32, "%d", r->n);
+            snprintf(b[2], 32, "%d", r->W);
+            snprintf(b[3], 32, "%.2f", r->frac);
+            snprintf(b[4], 32, "%g", r->dp);
+            snprintf(b[5], 32, "%g", r->intg);
+            snprintf(b[6], 32, "%.1f%%", r->rate * 100.0);
+            printCell(b[0], 6, 1);
+            printCell(b[1], 6, 1);
+            printCell(b[2], 4, 1);
+            printCell(b[3], 10, 1);
+            printCell(b[4], 8, 1);
+            printCell(b[5], 10, 1);
+            printCell(b[6], 8, 1);
+            printCell(r->ok ? "O" : "X", 8, 0);
+            putchar('\n');
+        }
+    }
+    if (!shown) printf("  ... (%d번 이후 %d행 모두 순서 성립, 표시 생략)\n", showRows + 1, N_TEST - showRows);
+    printRule(86);
+    g_dpAvg = sum / N_TEST;
+    printf("  분할 그리디 >= DP >= 정수 그리디 위반 : %d / %d %s\n", g_dpViol, N_TEST, g_dpViol == 0 ? "(정상)" : "<- 오류");
+    printf("  정수 그리디 / DP 평균 달성률         : %.2f%%\n", g_dpAvg * 100.0);
+    printf("  정수 그리디 / DP 최소 달성률         : %.2f%%\n", g_dpMin * 100.0);
+    printf("  정수 그리디가 DP와 같은 개수         : %d / %d\n", g_dpEqual, N_TEST);
+    printf("  시간 복잡도: O(작업 수 x 최대 단위 x 자원) = O(n x U x W)\n");
+    printf("    표 dp[i][w]는 (n+1) x (W+1)칸, 칸마다 k = 0..U를 비교. 이번 100회 n x U x W 최댓값 %d,\n", maxBound);
+    printf("    실제 비교 횟수 평균 %.1f회, 최대 %lld회\n", (double)sumOps / N_TEST, maxOps);
+    g_dpDone = 1;
+    if (g_dpExNo > 0) printDpExample();
+}
+
+static void genTimeCase(Instance *in, int n)
+{
+    int a, t, ty, g, sc, lc, units, value, dl;
+    int l0, l0r, s1, s1r, l1, l1r, s2, s2r;
+    char id[16];
+    memset(in, 0, sizeof(*in));
+    initProfiles(in);
+    l0 = rnd(20, 40);
+    l0r = rnd(1440, 10080);
+    s1 = rnd(8, 15);
+    s1r = rnd(60, 600);
+    l1 = rnd(20, 40);
+    l1r = rnd(1440, 10080);
+    s2 = rnd(8, 15);
+    s2r = rnd(60, 600);
+    setAi(&in->ai[0], "ai1", -1, -1, TIME_NONE, l0, l0, l0r);
+    setAi(&in->ai[1], "ai2", s1, s1, s1r, l1, l1, l1r);
+    setAi(&in->ai[2], "ai3", s2, s2, s2r, -1, -1, TIME_NONE);
+    in->nAi = 3;
+    in->nType = n < MAX_TYPE ? n : MAX_TYPE;
+    for (ty = 0; ty < in->nType; ty++) {
+        in->type[ty].id = ty + 1;
+        snprintf(in->type[ty].code, sizeof(in->type[ty].code), "ty%d", ty + 1);
+        for (a = 0; a < in->nAi; a++) {
+            g = rnd(0, 2);
+            sc = rnd(1, 5);
+            lc = rnd(1, 8);
+            if (g == 0) setProf(in, ty, a, 0, -2.0, -2.0);
+            else setProf(in, ty, a, g, sc, lc);
+        }
+    }
+    for (t = 0; t < n; t++) {
+        ty = t < in->nType ? t : rnd(0, in->nType - 1);
+        units = rnd(1, 3);
+        value = rnd(1, 5);
+        dl = rnd(30, 3000);
+        snprintf(id, sizeof(id), "T%d", t + 1);
+        setTask(in, t, id, id, ty, units, value, dl);
+    }
+    in->nTask = n;
+    in->now = 0;
+}
+
+static double msPer(clock_t el, int reps)
+{
+    return reps > 0 ? (double)el * 1000.0 / CLOCKS_PER_SEC / reps : 0.0;
+}
+
+static void verifyTime(void)
+{
+    int i, c, reps, over = 0;
+    clock_t st, el = 0, minClk = (clock_t)(TIME_MIN_MS * CLOCKS_PER_SEC / 1000);
+    double gv[TIME_CASES], bv[TIME_CASES], sumRate;
+    char b[5][32];
+    srand(TIME_SEED);
+    printf("\n[6. 실행 시간 측정] srand(%d), AI 3개, 작업 n개(단위 1~3), n마다 무작위 입력 %d개, clock()으로 측정\n", TIME_SEED, TIME_CASES);
+    printf("  입력 %d개를 한 묶음으로 실행하고, 묶음 실행이 %dms보다 짧으면 %dms가 넘을 때까지 반복해 입력 하나당 평균을 냄\n", TIME_CASES,
+           TIME_MIN_MS, TIME_MIN_MS);
+    printf("  DP는 같은 입력을 ai1 하나·주간 잔여 하나로 줄여 실행. 그리디 달성률 = 입력 %d개의 그리디 / 완전탐색 평균\n", TIME_CASES);
+    printf("  완전탐색이 %d초를 넘으면 그 n부터 시간 초과로 표시하고 건너뜀\n", TIME_LIMIT_SEC);
+    printRule(66);
+    printCell("n", 4, 1);
+    printCell("그리디 ms", 12, 1);
+    printCell("DP ms", 12, 1);
+    printCell("완전탐색 ms", 20, 1);
+    printCell("그리디 달성률", 13, 1);
+    putchar('\n');
+    printRule(66);
+    g_nTime = 0;
+    for (i = 0; i < N_TIME; i++) {
+        TimeRow *r = &g_timeRows[g_nTime++];
+        r->n = TIME_N[i];
+        for (c = 0; c < TIME_CASES; c++) {
+            genTimeCase(&g_tIn[c], r->n);
+            reduceToOne(&g_tIn[c], 0, &g_tRed[c]);
+        }
+        reps = 0;
+        st = clock();
+        do {
+            for (c = 0; c < TIME_CASES; c++) {
+                g_vRun = g_tIn[c];
+                runReal(&g_vRun, &g_vRes, 0);
+                if (reps == 0) gv[c] = g_vRes.totalValue;
+            }
+            reps++;
+        } while ((el = clock() - st) < minClk);
+        r->greedyMs = msPer(el, reps * TIME_CASES);
+        reps = 0;
+        st = clock();
+        do {
+            for (c = 0; c < TIME_CASES; c++) dpSolve(&g_tRed[c], &g_dpT);
+            reps++;
+        } while ((el = clock() - st) < minClk);
+        r->dpMs = msPer(el, reps * TIME_CASES);
+        r->bfMs = -1.0;
+        r->rate = -1.0;
+        r->state = over ? 2 : 0;
+        if (!over) {
+            reps = 0;
+            g_bfAbort = 0;
+            st = clock();
+            g_bfLimit = st + (clock_t)TIME_LIMIT_SEC * CLOCKS_PER_SEC;
+            do {
+                for (c = 0; c < TIME_CASES && !g_bfAbort; c++) {
+                    double best = bruteForce(&g_tIn[c]);
+                    if (reps == 0) bv[c] = best;
+                }
+                reps++;
+            } while (!g_bfAbort && clock() - st < minClk);
+            el = clock() - st;
+            if (g_bfAbort) {
+                over = 1;
+                r->state = 1;
+            } else {
+                r->bfMs = msPer(el, reps * TIME_CASES);
+                sumRate = 0.0;
+                for (c = 0; c < TIME_CASES; c++) sumRate += bv[c] > EPS ? gv[c] / bv[c] : 1.0;
+                r->rate = sumRate / TIME_CASES;
+            }
+            g_bfLimit = 0;
+            g_bfAbort = 0;
+        }
+        snprintf(b[0], 32, "%d", r->n);
+        snprintf(b[1], 32, "%.4f", r->greedyMs);
+        snprintf(b[2], 32, "%.4f", r->dpMs);
+        if (r->state == 1) snprintf(b[3], 32, "시간 초과(>%d초)", TIME_LIMIT_SEC);
+        else if (r->state == 2) copyStr(b[3], 32, "시간 초과(건너뜀)");
+        else snprintf(b[3], 32, "%.4f", r->bfMs);
+        if (r->state) copyStr(b[4], 32, "-");
+        else snprintf(b[4], 32, "%.1f%%", r->rate * 100.0);
+        printCell(b[0], 4, 1);
+        printCell(b[1], 12, 1);
+        printCell(b[2], 12, 1);
+        printCell(b[3], 20, 1);
+        printCell(b[4], 13, 1);
+        putchar('\n');
+        fflush(stdout);
+    }
+    printRule(66);
+    printf("  그리디: 한 번 고를 때 남은 작업 x AI를 훑고, 고르는 횟수는 총 단위 수 이하 -> 다항 시간\n");
+    printf("  DP: O(n x U x W) -> n에 비례해 완만하게 증가\n");
+    printf("  완전탐색: (작업, AI) 후보 쌍마다 0~단위 수를 모두 시도 -> 쌍이 늘면 지수적으로 증가\n");
+    g_timeDone = 1;
+}
+
 static void menuVerify(void)
 {
     char buf[64];
@@ -2360,19 +2898,28 @@ static void menuVerify(void)
     printf("2. 동률 고정 테스트\n");
     printf("3. 반례\n");
     printf("4. 전부 실행\n");
+    printf("5. DP 비교 (유계 배낭)\n");
+    printf("6. 실행 시간 측정\n");
     printf("0. 돌아가기\n");
     if (!readInput("선택: ", buf, sizeof(buf))) return;
-    if (!parseInt(buf, &c) || c < 0 || c > 4) {
-        printf("0~4 사이의 숫자를 입력하세요.\n");
+    if (!parseInt(buf, &c) || c < 0 || c > 6) {
+        printf("0~6 사이의 숫자를 입력하세요.\n");
         return;
     }
     if (c == 1 || c == 4) verifyRandom(10);
     if (c == 2 || c == 4) verifyTie();
     if (c == 3 || c == 4) verifyCounter();
+    if (c == 5 || c == 4) verifyDp(10);
+    if (c == 6 || c == 4) verifyTime();
     if (c == 4) {
+        int k, nOk = 0;
+        for (k = 0; k < g_nTime; k++)
+            if (g_timeRows[k].state == 0) nOk++;
         g_verified = 1;
         printf("\n[검증 요약] 무작위 평균 달성률 %.2f%%, 100%% 초과 %d건, 기본 모드 위반 %d건, 동률 A %s / B %s, 반례 %s\n", g_avgRate * 100.0,
                g_nOver, g_basicViol, g_tieOk[0] ? "O" : "X", g_tieOk[1] ? "O" : "X", g_counterOk ? "O" : "X");
+        printf("            DP 순서 위반 %d건, 정수 그리디/DP 평균 %.2f%% (같음 %d/%d), 완전탐색 측정 n = 4~%d\n", g_dpViol, g_dpAvg * 100.0,
+               g_dpEqual, N_TEST, nOk > 0 ? g_timeRows[nOk - 1].n : 0);
     } else if (c == 1) {
         g_verified = 1;
     }
@@ -2398,6 +2945,10 @@ static void menuBasic(void)
     }
     if (!g_loaded) {
         printf("먼저 1번으로 데이터를 불러오세요.\n");
+        return;
+    }
+    if (g_data.nTask == 0) {
+        printf("작업이 없습니다. 먼저 3번에서 작업을 입력하세요.\n");
         return;
     }
     printf("\n[AI 선택] 자원은 주간 잔여 하나만 사용 (주간 한도가 없으면 세션 잔여)\n");
@@ -2436,7 +2987,7 @@ static void menuBasic(void)
     runBasic(&g_vRun, c - 1, &g_vRes, &g_basic);
     printf("\n===== 기본 모드 배분: %s (기준 시각 %s) =====\n", g_vRun.ai[c - 1].id, g_nowStr);
     printBasic(&g_vRun, &g_vRes, &g_basic);
-    printf("\n(기본 모드는 비교용입니다. 5번 결과 저장에는 2번 현실 모드 결과가 저장됩니다.)\n");
+    printf("\n(기본 모드는 비교용입니다. 7번 결과 저장에는 4번 현실 모드 결과가 저장됩니다.)\n");
 }
 
 static void civilFromDays(long long z, int *y, int *m, int *d)
@@ -2692,6 +3243,100 @@ static int saveSummary(const Instance *in, const Result *res)
     return rows;
 }
 
+static int saveInputQuota(const Instance *in)
+{
+    char path[PATH_LEN], d[32];
+    int i;
+    FILE *fp = csvCreate("input_quota.csv", path, sizeof(path));
+    if (fp == NULL) return -1;
+    fputs("ai_id,short_limit,short_left,short_window,short_reset,long_limit,long_left,long_window,long_reset\r\n", fp);
+    for (i = 0; i < in->nAi; i++) {
+        const AI *a = &in->ai[i];
+        csvField(fp, a->id, 0);
+        csvNum(fp, a->sLimit, 0);
+        csvNum(fp, leftOrNone(a->sLimit, a->sLeft0), 0);
+        csvField(fp, a->sLimit == -1.0 ? "-" : a->sWindow, 0);
+        fmtAbsTime(a->sLimit == -1.0 ? TIME_NONE : a->sReset, d, sizeof(d));
+        csvField(fp, d, 0);
+        csvNum(fp, a->lLimit, 0);
+        csvNum(fp, leftOrNone(a->lLimit, a->lLeft0), 0);
+        csvField(fp, a->lLimit == -1.0 ? "-" : a->lWindow, 0);
+        fmtAbsTime(a->lLimit == -1.0 ? TIME_NONE : a->lReset, d, sizeof(d));
+        csvField(fp, d, 1);
+    }
+    fclose(fp);
+    return in->nAi;
+}
+
+static int saveInputTasks(const Instance *in)
+{
+    char path[PATH_LEN], d[32];
+    int t;
+    FILE *fp = csvCreate("input_tasks.csv", path, sizeof(path));
+    if (fp == NULL) return -1;
+    fputs("task_id,name,subject,type_code,units,value,deadline\r\n", fp);
+    for (t = 0; t < in->nTask; t++) {
+        const Task *tk = &in->task[t];
+        fmtAbsTime(tk->deadline, d, sizeof(d));
+        csvField(fp, tk->id, 0);
+        csvField(fp, tk->name, 0);
+        csvField(fp, tk->subject, 0);
+        csvField(fp, tk->typeCode, 0);
+        csvNum(fp, tk->units, 0);
+        csvNum(fp, tk->value, 0);
+        csvField(fp, d, 1);
+    }
+    fclose(fp);
+    return in->nTask;
+}
+
+static int saveDp(void)
+{
+    char path[PATH_LEN], b[32];
+    int i;
+    FILE *fp = csvCreate("result_dp.csv", path, sizeof(path));
+    if (fp == NULL) return -1;
+    fputs("테스트번호,작업수,자원,분할그리디,DP최적,정수그리디,정수그리디/DP,순서성립\r\n", fp);
+    for (i = 0; i < N_TEST; i++) {
+        const DpRow *r = &g_dpRows[i];
+        csvNum(fp, r->no, 0);
+        csvNum(fp, r->n, 0);
+        csvNum(fp, r->W, 0);
+        csvNum(fp, r->frac, 0);
+        csvNum(fp, r->dp, 0);
+        csvNum(fp, r->intg, 0);
+        fmtPct(r->rate, b, sizeof(b));
+        csvField(fp, b, 0);
+        csvField(fp, r->ok ? "O" : "X", 1);
+    }
+    fclose(fp);
+    return N_TEST;
+}
+
+static int saveTime(void)
+{
+    char path[PATH_LEN], b[32];
+    int i;
+    FILE *fp = csvCreate("result_time.csv", path, sizeof(path));
+    if (fp == NULL) return -1;
+    fputs("n,그리디ms,DPms,완전탐색ms,그리디달성률\r\n", fp);
+    for (i = 0; i < g_nTime; i++) {
+        const TimeRow *r = &g_timeRows[i];
+        csvNum(fp, r->n, 0);
+        csvNum(fp, r->greedyMs, 0);
+        csvNum(fp, r->dpMs, 0);
+        if (r->state) csvField(fp, "시간 초과", 0);
+        else csvNum(fp, r->bfMs, 0);
+        if (r->state) csvField(fp, "-", 1);
+        else {
+            fmtPct(r->rate, b, sizeof(b));
+            csvField(fp, b, 1);
+        }
+    }
+    fclose(fp);
+    return g_nTime;
+}
+
 static void reportSave(const char *name, int rows)
 {
     printCell(name, 24, 0);
@@ -2706,7 +3351,7 @@ static void menuSave(void)
         return;
     }
     if (!g_assigned) {
-        printf("먼저 메뉴 2를 실행하세요.\n");
+        printf("먼저 4번으로 배분을 실행하세요. (입력을 바꾼 뒤에는 다시 실행해야 합니다)\n");
         return;
     }
     printf("\n[결과 저장] output 폴더, UTF-8 (BOM)\n");
@@ -2715,24 +3360,351 @@ static void menuSave(void)
     reportSave("result_unassigned.csv", saveUnassigned(&g_work));
     reportSave("result_tasks.csv", saveTasks(&g_work));
     reportSave("result_quota.csv", saveQuota(&g_work));
+    reportSave("input_quota.csv", saveInputQuota(&g_work));
+    reportSave("input_tasks.csv", saveInputTasks(&g_work));
     if (g_randDone) reportSave("result_verify.csv", saveVerify());
     else {
         printCell("result_verify.csv", 24, 0);
-        printf("건너뜀 (메뉴 4 무작위 비교를 아직 실행하지 않음)\n");
+        printf("건너뜀 (6번 검증의 무작위 비교를 아직 실행하지 않음)\n");
+    }
+    if (g_dpDone) reportSave("result_dp.csv", saveDp());
+    else {
+        printCell("result_dp.csv", 24, 0);
+        printf("건너뜀 (6번 검증의 DP 비교를 아직 실행하지 않음)\n");
+    }
+    if (g_timeDone) reportSave("result_time.csv", saveTime());
+    else {
+        printCell("result_time.csv", 24, 0);
+        printf("건너뜀 (6번 검증의 실행 시간 측정을 아직 실행하지 않음)\n");
     }
     reportSave("result_summary.csv", saveSummary(&g_work, &g_result));
     printRule(50);
 }
 
+#define MAX_UNITS 20
+
+static int askYesNo(const char *prompt, int *yes)
+{
+    char buf[64];
+    for (;;) {
+        if (!readInput(prompt, buf, sizeof(buf))) return 0;
+        if (strcmp(buf, "y") == 0 || strcmp(buf, "Y") == 0) {
+            *yes = 1;
+            return 1;
+        }
+        if (strcmp(buf, "n") == 0 || strcmp(buf, "N") == 0) {
+            *yes = 0;
+            return 1;
+        }
+        printf("  y 또는 n을 입력하세요.\n");
+    }
+}
+
+static int askNumber(const char *prompt, double lo, double hi, int integer, int hasDef, double def, double *out)
+{
+    char buf[64];
+    double v;
+    for (;;) {
+        if (!readInput(prompt, buf, sizeof(buf))) return 0;
+        if (buf[0] == '\0' && hasDef) {
+            *out = def;
+            return 1;
+        }
+        if (!parseNum(buf, &v)) printf("  숫자를 입력하세요.\n");
+        else if (integer && v != floor(v)) printf("  정수로 입력하세요.\n");
+        else if (v < lo || v > hi) printf("  %g~%g 사이로 입력하세요.\n", lo, hi);
+        else {
+            *out = v;
+            return 1;
+        }
+    }
+}
+
+static int askTime(const char *prompt, int hi, int hasDef, int def, int *out)
+{
+    char buf[64], lim[24];
+    long long abs, rel;
+    for (;;) {
+        if (!readInput(prompt, buf, sizeof(buf))) return 0;
+        if (buf[0] == '\0' && hasDef) {
+            *out = def;
+            return 1;
+        }
+        if (!parseAbsTime(buf, &abs)) {
+            printf("  YYYY-MM-DD HH:MM 형식으로 입력하세요. (예: 2026-12-03 18:00)\n");
+            continue;
+        }
+        rel = abs - g_baseAbs;
+        if (rel <= 0) {
+            printf("  기준 시각(%s)보다 뒤여야 합니다.\n", g_nowStr);
+            continue;
+        }
+        if (hi != TIME_NONE && rel > hi) {
+            fmtAbsTime(hi, lim, sizeof(lim));
+            printf("  기준 시각 + 주기(%s)보다 늦을 수 없습니다.\n", lim);
+            continue;
+        }
+        *out = (int)rel;
+        return 1;
+    }
+}
+
+static int askText(const char *prompt, char *dst, size_t size)
+{
+    char buf[256];
+    for (;;) {
+        if (!readInput(prompt, buf, sizeof(buf))) return 0;
+        if (buf[0] == '\0') printf("  비워 둘 수 없습니다.\n");
+        else if (strlen(buf) >= size) printf("  너무 깁니다. 최대 %d바이트 (한글 1자 = 3바이트)\n", (int)size - 1);
+        else {
+            copyStr(dst, size, buf);
+            return 1;
+        }
+    }
+}
+
+typedef struct {
+    const char *id;
+    double s, l;
+} DemoQuota;
+
+static const DemoQuota DEMO_QUOTA[] = {
+    { "claude_paid", 0, 40 },
+    { "gpt_paid", -1, 4 },
+    { "gemini_school", 0, -1 },
+    { "liner_free", -1, 0 },
+    { "perplexity_free", 1, -1 },
+    { "manus_free", 300, -1 },
+    { "canva_free", -1, 15 },
+};
+
+static int askQuotaMode(int *mode)
+{
+    char buf[64];
+    for (;;) {
+        if (!readInput("전부 최대치로 할까요? (y = 전부 최대치 / n = 직접 입력 / d = 데모 값): ", buf, sizeof(buf))) return 0;
+        if (buf[0] != '\0' && buf[1] == '\0' && strchr("yYnNdD", buf[0]) != NULL) {
+            *mode = buf[0] | 0x20;
+            return 1;
+        }
+        printf("  y, n, d 중 하나를 입력하세요.\n");
+    }
+}
+
+static void applyDemoQuota(AI *list, int n)
+{
+    int i, k;
+    for (i = 0; i < n; i++) {
+        AI *a = &list[i];
+        setQuotaMax(a);
+        for (k = 0; k < (int)(sizeof(DEMO_QUOTA) / sizeof(DEMO_QUOTA[0])); k++) {
+            const DemoQuota *d = &DEMO_QUOTA[k];
+            if (strcmp(a->id, d->id) != 0) continue;
+            if (a->sLimit >= 0 && d->s >= 0) setQuota(a, 0, d->s < a->sLimit ? d->s : a->sLimit, a->sReset);
+            if (a->lLimit >= 0 && d->l >= 0) setQuota(a, 1, d->l < a->lLimit ? d->l : a->lLimit, a->lReset);
+        }
+    }
+}
+
+static void menuQuota(void)
+{
+    static AI tmp[MAX_AI];
+    char prompt[256], def[24];
+    int i, side, mode, rel;
+    double v;
+    if (!g_loaded) {
+        printf("먼저 1번으로 데이터를 불러오세요.\n");
+        return;
+    }
+    if (!askQuotaMode(&mode)) return;
+    memcpy(tmp, g_data.ai, sizeof(AI) * (size_t)g_data.nAi);
+    if (mode == 'y') {
+        for (i = 0; i < g_data.nAi; i++) setQuotaMax(&tmp[i]);
+    } else if (mode == 'd') {
+        applyDemoQuota(tmp, g_data.nAi);
+        printf("데모 값을 넣었습니다. 재설정은 모두 기본값(기준 시각 + 주기)입니다.\n");
+    } else {
+        printf("한도가 있는 쪽만 묻습니다. Enter = 괄호 안 기본값\n");
+        for (i = 0; i < g_data.nAi; i++) {
+            AI *a = &tmp[i];
+            int integer = strcmp(a->measure, "B") == 0;
+            for (side = 0; side < 2; side++) {
+                double limit = side ? a->lLimit : a->sLimit;
+                if (limit < 0) continue;
+                snprintf(prompt, sizeof(prompt), "%s %s 잔여 (0~%g%s, Enter=%g): ", a->id, side ? "주간" : "세션", limit,
+                         integer ? " 정수" : "", limit);
+                if (!askNumber(prompt, 0, limit, integer, 1, limit, &v)) return;
+                rel = defaultReset(a, side);
+                if (rel == TIME_NONE) {
+                    snprintf(prompt, sizeof(prompt), "  다음 재설정 (YYYY-MM-DD HH:MM, Enter=모름): ");
+                } else {
+                    fmtAbsTime(rel, def, sizeof(def));
+                    snprintf(prompt, sizeof(prompt), "  다음 재설정 (YYYY-MM-DD HH:MM, Enter=기준시각+%s=%s): ", side ? a->lWindow : a->sWindow, def);
+                }
+                if (!askTime(prompt, rel, 1, rel, &rel)) return;
+                setQuota(a, side, v, rel);
+            }
+        }
+    }
+    memcpy(g_data.ai, tmp, sizeof(AI) * (size_t)g_data.nAi);
+    g_quotaSet = 1;
+    g_assigned = 0;
+    printf("잔여량을 반영했습니다. (메모리에만 반영, data 폴더의 CSV는 그대로)\n");
+    printAiTable(&g_data);
+}
+
+static void nextTaskId(char *id, size_t n)
+{
+    int k, t, used;
+    for (k = 1; k < 1000; k++) {
+        snprintf(id, n, "T%02d", k);
+        used = 0;
+        for (t = 0; t < g_data.nTask; t++)
+            if (strcmp(g_data.task[t].id, id) == 0) used = 1;
+        if (!used) return;
+    }
+}
+
+static void loadExampleTasks(void)
+{
+    int yes, n;
+    char prompt[160];
+    if (g_data.nTask > 0) {
+        snprintf(prompt, sizeof(prompt), "지금 작업 %d개를 지우고 예시 작업으로 바꿉니다. 계속할까요? (y/n): ", g_data.nTask);
+        if (!askYesNo(prompt, &yes) || !yes) return;
+    }
+    g_tmp = g_data;
+    g_tmp.nTask = 0;
+    g_warn = 0;
+    n = loadTasks(g_dataDir, &g_tmp);
+    if (n < 0) {
+        printf("불러오기 실패: 작업 목록은 그대로입니다.\n");
+        return;
+    }
+    g_data = g_tmp;
+    g_assigned = 0;
+    printf("예시 작업 %d개를 불러왔습니다. (%s/tasks.csv, 경고 %d건)\n", n, g_dataDir, g_warn);
+    printTaskTable(&g_data);
+}
+
+static void addTask(void)
+{
+    Task t;
+    char prompt[160];
+    double v;
+    int i, rel;
+    const TaskType *ty;
+    if (g_data.nTask >= MAX_TASK) {
+        printf("작업은 최대 %d개까지입니다.\n", MAX_TASK);
+        return;
+    }
+    memset(&t, 0, sizeof(t));
+    if (!askText("작업명: ", t.name, sizeof(t.name))) return;
+    if (!askText("과목: ", t.subject, sizeof(t.subject))) return;
+    printf("유형 (괄호 = 1단위 기준)\n");
+    for (i = 0; i < g_data.nType; i++) printf("  %d %s (%s)\n", i + 1, g_data.type[i].name, g_data.type[i].unit);
+    snprintf(prompt, sizeof(prompt), "유형 번호 (1~%d): ", g_data.nType);
+    if (!askNumber(prompt, 1, g_data.nType, 1, 0, 0, &v)) return;
+    t.typeIdx = (int)v - 1;
+    ty = &g_data.type[t.typeIdx];
+    copyStr(t.typeCode, sizeof(t.typeCode), ty->code);
+    snprintf(prompt, sizeof(prompt), "단위 수 (1~%d, 1단위 = %s): ", MAX_UNITS, ty->unit);
+    if (!askNumber(prompt, 1, MAX_UNITS, 1, 0, 0, &v)) return;
+    t.units = (int)v;
+    if (!askNumber("중요도 (1~5): ", 1, 5, 1, 0, 0, &v)) return;
+    t.value = v;
+    if (!askTime("마감 (YYYY-MM-DD HH:MM): ", TIME_NONE, 0, 0, &rel)) return;
+    t.deadline = rel;
+    fmtAbsTime(rel, t.deadlineStr, sizeof(t.deadlineStr));
+    nextTaskId(t.id, sizeof(t.id));
+    t.left = t.units;
+    t.reason = R_NONE;
+    g_data.task[g_data.nTask++] = t;
+    g_assigned = 0;
+    printf("추가했습니다: %s %s (%s, %s %d단위, 중요도 %g, 마감 %s)\n", t.id, t.name, t.subject, ty->name, t.units, t.value, t.deadlineStr);
+}
+
+static void deleteTask(void)
+{
+    char prompt[64];
+    double v;
+    int i, k;
+    if (g_data.nTask == 0) {
+        printf("작업이 없습니다.\n");
+        return;
+    }
+    printTaskTable(&g_data);
+    snprintf(prompt, sizeof(prompt), "삭제할 번호 (1~%d, 0=취소): ", g_data.nTask);
+    if (!askNumber(prompt, 0, g_data.nTask, 1, 0, 0, &v) || v == 0) return;
+    k = (int)v - 1;
+    printf("삭제했습니다: %s %s\n", g_data.task[k].id, g_data.task[k].name);
+    for (i = k; i < g_data.nTask - 1; i++) g_data.task[i] = g_data.task[i + 1];
+    g_data.nTask--;
+    g_assigned = 0;
+}
+
+static void clearTasks(void)
+{
+    char prompt[64];
+    int yes;
+    if (g_data.nTask == 0) {
+        printf("작업이 없습니다.\n");
+        return;
+    }
+    snprintf(prompt, sizeof(prompt), "작업 %d개를 전부 지울까요? (y/n): ", g_data.nTask);
+    if (!askYesNo(prompt, &yes) || !yes) return;
+    g_data.nTask = 0;
+    g_assigned = 0;
+    printf("작업을 모두 지웠습니다.\n");
+}
+
+static void menuTasks(void)
+{
+    char buf[64];
+    int c;
+    if (!g_loaded) {
+        printf("먼저 1번으로 데이터를 불러오세요.\n");
+        return;
+    }
+    for (;;) {
+        printf("\n[작업 입력] 현재 작업 %d개\n", g_data.nTask);
+        printf("1) 예시 작업 불러오기 (tasks.csv)\n");
+        printf("2) 직접 추가\n");
+        printf("3) 목록 보기\n");
+        printf("4) 하나 삭제\n");
+        printf("5) 전부 지우기\n");
+        printf("0) 돌아가기\n");
+        if (!readInput("선택: ", buf, sizeof(buf))) return;
+        if (!parseInt(buf, &c) || c < 0 || c > 5) {
+            printf("0~5 사이의 숫자를 입력하세요.\n");
+            continue;
+        }
+        switch (c) {
+        case 0: return;
+        case 1: loadExampleTasks(); break;
+        case 2: addTask(); break;
+        case 3:
+            if (g_data.nTask == 0) printf("  (작업 없음)\n");
+            else printTaskTable(&g_data);
+            break;
+        case 4: deleteTask(); break;
+        default: clearTasks(); break;
+        }
+    }
+}
+
 static void printMenu(void)
 {
     printf("\n===== AI 사용 한도 기반 과제 작업 배분 =====\n");
-    printf("기준 시각: %s | 데이터: %s\n", g_nowStr, g_loaded ? g_dataDir : "불러오지 않음");
+    printf("기준 시각: %s | 데이터: %s | 잔여량: %s | 작업: %d개\n", g_nowStr, g_loaded ? g_dataDir : "불러오지 않음",
+           !g_loaded ? "-" : g_quotaSet ? "입력함" : "최대치(기본)", g_data.nTask);
     printf("1. 데이터 불러오기\n");
-    printf("2. 현실 모드 배분\n");
-    printf("3. 기본 모드 배분 (AI 하나 선택)\n");
-    printf("4. 검증\n");
-    printf("5. 결과 저장\n");
+    printf("2. 잔여량 입력\n");
+    printf("3. 작업 입력\n");
+    printf("4. 배분 실행 (현실 모드)\n");
+    printf("5. 기본 모드\n");
+    printf("6. 검증\n");
+    printf("7. 결과 저장\n");
     printf("0. 종료\n");
 }
 
@@ -2749,17 +3721,19 @@ int main(void)
         printMenu();
         if (!readInput("선택: ", buf, sizeof(buf))) break;
         if (!parseInt(buf, &choice)) {
-            printf("0~5 사이의 숫자를 입력하세요.\n");
+            printf("0~7 사이의 숫자를 입력하세요.\n");
             continue;
         }
         if (choice == 0) break;
         switch (choice) {
         case 1: menuLoad(); break;
-        case 2: menuReal(); break;
-        case 3: menuBasic(); break;
-        case 4: menuVerify(); break;
-        case 5: menuSave(); break;
-        default: printf("0~5 사이의 숫자를 입력하세요.\n"); break;
+        case 2: menuQuota(); break;
+        case 3: menuTasks(); break;
+        case 4: menuReal(); break;
+        case 5: menuBasic(); break;
+        case 6: menuVerify(); break;
+        case 7: menuSave(); break;
+        default: printf("0~7 사이의 숫자를 입력하세요.\n"); break;
         }
     }
     printf("프로그램을 종료합니다.\n");

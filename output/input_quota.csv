@@ -1,0 +1,8 @@
+﻿ai_id,short_limit,short_left,short_window,short_reset,long_limit,long_left,long_window,long_reset
+claude_paid,100,100,5h,2026-12-01 19:00,100,100,1w,2026-12-08 14:00
+gpt_paid,-1,-1,-,-1,100,100,1w,2026-12-08 14:00
+gemini_school,25,25,4h,2026-12-01 18:00,-1,-1,-,-1
+liner_free,-1,-1,-,-1,100,100,1mo,2027-01-01 14:00
+perplexity_free,3,3,1d,2026-12-02 14:00,-1,-1,-,-1
+manus_free,300,300,1d,2026-12-02 14:00,-1,-1,-,-1
+canva_free,-1,-1,-,-1,100,100,1mo,2027-01-01 14:00

@@ -1,10 +1,8 @@
 ﻿ai_id,배분전세션잔여,배분후세션잔여,배분전주간잔여,배분후주간잔여
-claude_paid,40,4,70,55
-claude_free,6,6,-1,-1
-gpt_paid,50,14,-1,-1
-gpt_free,3,3,-1,-1
-gemini_school,100,34,-1,-1
-liner_free,-1,-1,12,12
-perplexity_free,2,2,-1,-1
-manus_free,0,0,200,200
-canva_free,-1,-1,10,2
+claude_paid,100,100,100,100
+gpt_paid,-1,-1,100,93.625
+gemini_school,25,23,-1,-1
+liner_free,-1,-1,100,100
+perplexity_free,3,3,-1,-1
+manus_free,300,300,-1,-1
+canva_free,-1,-1,100,100
