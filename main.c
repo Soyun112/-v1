@@ -1,7 +1,8 @@
 ﻿// AI 사용 quota(세션·주간 한도)를 보고 과제 작업을 여러 AI에 나눠 맡기는 배분 프로그램
 // real 모드(현실 모드): 여러 AI, quota 두 종류, 정수 단위로 urgent 작업을 먼저 고르는 greedy heuristic
 // basic 모드(기본 모드): AI 하나·자원 하나에 대한 fractional knapsack (efficiency순, 마지막만 소수 배분)
-// 검증(brute force·DP 비교, tie-break, 반례, 실행 시간, seed 고정 xorshift32)과 계산 함수는 콘솔(VS)·웹(emcc) 공용, 웹 진입점은 파일 끝 web_*
+// 검증: brute force·DP 비교, tie-break, 반례, 실행 시간 (seed 고정 xorshift32)
+// 계산 함수는 콘솔(VS)·웹(emcc) 공용, 웹 진입점은 파일 끝 web_*
 
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
@@ -2701,7 +2702,7 @@ static Instance g_tIn[TIME_CASES], g_tRed[TIME_CASES];
 static int g_nTime, g_dpDone, g_timeDone, g_dpViol, g_dpEqual, g_dpExNo;
 static double g_dpAvg, g_dpMin;
 
-// bounded knapsack DP (AI 하나, 자원 하나, 정수 단위)
+// bounded knapsack DP (검증용, AI 하나 = ai[0], 자원 하나, 정수 단위)
 // dp[i][w] = max_k(dp[i-1][w-k*c] + k*v), k = 0..min(u, w/c), 복잡도 O(n × U × W)
 static double dpSolve(const Instance *in, DpTable *d)
 {
@@ -2717,7 +2718,7 @@ static double dpSolve(const Instance *in, DpTable *d)
         if (!isActive(in, t) || candReasonM(in, NULL, t, 0, side) != R_NONE) continue;
         d->task[d->n] = t;
         d->units[d->n] = (int)floor(in->task[t].left + EPS);
-        // cost는 정수라고 보고 반올림
+        // 검증 입력은 cost가 정수라 반올림해도 값 그대로
         d->cost[d->n] = (int)floor(sideCost(&in->prof[in->task[t].typeIdx][0], side) + 0.5);
         d->value[d->n] = in->task[t].value;
         d->n++;
