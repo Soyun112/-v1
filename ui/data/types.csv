@@ -1,0 +1,6 @@
+type_id,type_code,name,unit
+0,doc,문서 작성,A4 1쪽
+1,research,자료 조사,질문 1개
+2,summary,자료 요약,PDF 10쪽
+3,code,코드 작성,C 프로그램 100~150줄
+4,ppt,PPT 제작,슬라이드 5장

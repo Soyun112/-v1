@@ -3942,6 +3942,963 @@ static void printMenu(void)
     printf("0. 종료\n");
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+#define WEB_DIR "/tmp"
+#define WJ_KEYS 12
+#define WJ_VAL 192
+
+typedef struct {
+    char *p;
+    size_t n, cap;
+} JBuf;
+
+typedef struct {
+    int n;
+    char key[WJ_KEYS][24];
+    char val[WJ_KEYS][WJ_VAL];
+    int isStr[WJ_KEYS];
+} WObj;
+
+static WObj g_wQuota[MAX_AI * 2];
+static WObj g_wTask[MAX_TASK + 1];
+static int g_wRun;
+
+static void jbf(JBuf *b, const char *fmt, ...)
+{
+    va_list ap;
+    int len;
+    va_start(ap, fmt);
+    len = vsnprintf(NULL, 0, fmt, ap);
+    va_end(ap);
+    if (len < 0) return;
+    if (b->n + (size_t)len + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 4096;
+        char *np;
+        while (b->n + (size_t)len + 1 > cap) cap *= 2;
+        np = (char *)realloc(b->p, cap);
+        if (np == NULL) return;
+        b->p = np;
+        b->cap = cap;
+    }
+    va_start(ap, fmt);
+    vsnprintf(b->p + b->n, (size_t)len + 1, fmt, ap);
+    va_end(ap);
+    b->n += (size_t)len;
+}
+
+static void jbStr(JBuf *b, const char *s)
+{
+    const char *run = s;
+    jbf(b, "\"");
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\' || c < 0x20) {
+            if (s > run) jbf(b, "%.*s", (int)(s - run), run);
+            if (c == '"') jbf(b, "\\\"");
+            else if (c == '\\') jbf(b, "\\\\");
+            else if (c == '\n') jbf(b, "\\n");
+            else if (c == '\r') jbf(b, "\\r");
+            else if (c == '\t') jbf(b, "\\t");
+            else jbf(b, "\\u%04x", c);
+            run = s + 1;
+        }
+    }
+    if (s > run) jbf(b, "%.*s", (int)(s - run), run);
+    jbf(b, "\"");
+}
+
+static void jbKey(JBuf *b, int first, const char *key)
+{
+    if (!first) jbf(b, ",");
+    jbStr(b, key);
+    jbf(b, ":");
+}
+
+static void jbKS(JBuf *b, int first, const char *key, const char *val)
+{
+    jbKey(b, first, key);
+    jbStr(b, val);
+}
+
+static void jbKN(JBuf *b, int first, const char *key, double v)
+{
+    jbKey(b, first, key);
+    jbf(b, "%.10g", v);
+}
+
+static void jbKB(JBuf *b, int first, const char *key, int v)
+{
+    jbKey(b, first, key);
+    jbf(b, v ? "true" : "false");
+}
+
+static char *jbDone(JBuf *b)
+{
+    if (b->p == NULL) {
+        b->p = (char *)malloc(3);
+        if (b->p != NULL) strcpy(b->p, "{}");
+    }
+    return b->p;
+}
+
+static char *webError(const char *msg)
+{
+    JBuf b = { 0 };
+    jbf(&b, "{");
+    jbKB(&b, 1, "ok", 0);
+    jbKS(&b, 0, "message", msg);
+    jbf(&b, "}");
+    return jbDone(&b);
+}
+
+static const char *fmtG(double v)
+{
+    static char buf[16][48];
+    static int k;
+    k = (k + 1) % 16;
+    snprintf(buf[k], sizeof(buf[k]), "%g", v);
+    return buf[k];
+}
+
+static const char *wjSpace(const char *p)
+{
+    while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
+    return p;
+}
+
+static int wjPut(char *out, size_t size, size_t *k, unsigned cp)
+{
+    unsigned char t[4];
+    int n, i;
+    if (cp < 0x80) {
+        t[0] = (unsigned char)cp;
+        n = 1;
+    } else if (cp < 0x800) {
+        t[0] = (unsigned char)(0xC0 | (cp >> 6));
+        t[1] = (unsigned char)(0x80 | (cp & 0x3F));
+        n = 2;
+    } else {
+        t[0] = (unsigned char)(0xE0 | (cp >> 12));
+        t[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        t[2] = (unsigned char)(0x80 | (cp & 0x3F));
+        n = 3;
+    }
+    if (*k + (size_t)n >= size) return 0;
+    for (i = 0; i < n; i++) out[(*k)++] = (char)t[i];
+    return 1;
+}
+
+static const char *wjString(const char *p, char *out, size_t size)
+{
+    size_t k = 0;
+    if (*p != '"') return NULL;
+    p++;
+    while (*p && *p != '"') {
+        unsigned cp = (unsigned char)*p++;
+        if (cp == '\\') {
+            char c = *p++;
+            if (c == 'n') cp = '\n';
+            else if (c == 't') cp = '\t';
+            else if (c == 'r') cp = '\r';
+            else if (c == 'b') cp = '\b';
+            else if (c == 'f') cp = '\f';
+            else if (c == 'u') {
+                char hex[5];
+                if (!p[0] || !p[1] || !p[2] || !p[3]) return NULL;
+                memcpy(hex, p, 4);
+                hex[4] = '\0';
+                cp = (unsigned)strtoul(hex, NULL, 16);
+                p += 4;
+                if (!wjPut(out, size, &k, cp)) return NULL;
+                continue;
+            } else if (c == '\0') return NULL;
+            else cp = (unsigned char)c;
+        }
+        if (k + 1 >= size) return NULL;
+        out[k++] = (char)cp;
+    }
+    if (*p != '"') return NULL;
+    out[k] = '\0';
+    return p + 1;
+}
+
+static int wjParse(const char *s, WObj *objs, int max, int *count)
+{
+    const char *p = wjSpace(s);
+    *count = 0;
+    if (*p != '[') return 0;
+    p = wjSpace(p + 1);
+    if (*p == ']') return 1;
+    for (;;) {
+        WObj *o;
+        if (*count >= max || *p != '{') return 0;
+        o = &objs[(*count)++];
+        memset(o, 0, sizeof(*o));
+        p = wjSpace(p + 1);
+        while (*p != '}') {
+            if (o->n >= WJ_KEYS) return 0;
+            p = wjString(p, o->key[o->n], sizeof(o->key[0]));
+            if (p == NULL) return 0;
+            p = wjSpace(p);
+            if (*p != ':') return 0;
+            p = wjSpace(p + 1);
+            if (*p == '"') {
+                p = wjString(p, o->val[o->n], sizeof(o->val[0]));
+                if (p == NULL) return 0;
+                o->isStr[o->n] = 1;
+            } else {
+                size_t k = 0;
+                while (*p && *p != ',' && *p != '}' && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t') {
+                    if (k + 1 >= sizeof(o->val[0])) return 0;
+                    o->val[o->n][k++] = *p++;
+                }
+                o->val[o->n][k] = '\0';
+                if (k == 0) return 0;
+            }
+            o->n++;
+            p = wjSpace(p);
+            if (*p == ',') p = wjSpace(p + 1);
+            else if (*p != '}') return 0;
+        }
+        p = wjSpace(p + 1);
+        if (*p == ']') return 1;
+        if (*p != ',') return 0;
+        p = wjSpace(p + 1);
+    }
+}
+
+static const char *wjGet(const WObj *o, const char *key)
+{
+    int i;
+    for (i = 0; i < o->n; i++)
+        if (strcmp(o->key[i], key) == 0) {
+            if (!o->isStr[i] && strcmp(o->val[i], "null") == 0) return NULL;
+            return o->val[i];
+        }
+    return NULL;
+}
+
+static int webWrite(const char *name, const char *text)
+{
+    char path[PATH_LEN];
+    FILE *fp;
+    snprintf(path, sizeof(path), "%s/%s", WEB_DIR, name);
+    fp = fopen(path, "wb");
+    if (fp == NULL) return 0;
+    fputs(text, fp);
+    fclose(fp);
+    return 1;
+}
+
+static void webErr(JBuf *e, int *n, const char *scope, const char *id, const char *field, const char *msg)
+{
+    jbf(e, *n ? ",{" : "{");
+    jbKS(e, 1, "scope", scope);
+    jbKS(e, 0, "id", id);
+    jbKS(e, 0, "field", field);
+    jbKS(e, 0, "message", msg);
+    jbf(e, "}");
+    (*n)++;
+}
+
+EMSCRIPTEN_KEEPALIVE char *web_load(const char *aiCsv, const char *typesCsv, const char *profilesCsv)
+{
+    JBuf b = { 0 };
+    int i, j;
+    if (g_baseAbs == 0 && parseAbsTime(DEFAULT_NOW, &g_baseAbs)) copyStr(g_nowStr, sizeof(g_nowStr), DEFAULT_NOW);
+    if (!webWrite("ai.csv", aiCsv) || !webWrite("types.csv", typesCsv) || !webWrite("profiles.csv", profilesCsv))
+        return webError("데이터를 메모리에 쓸 수 없습니다.");
+    if (!loadAll(WEB_DIR)) return webError("불러오기 실패: CSV 형식을 확인하세요.");
+    copyStr(g_dataDir, sizeof(g_dataDir), "ui/data");
+    g_wRun = 0;
+    jbf(&b, "{");
+    jbKB(&b, 1, "ok", 1);
+    jbKN(&b, 0, "warnings", g_warn);
+    jbKey(&b, 0, "ai");
+    jbf(&b, "[");
+    for (i = 0; i < g_data.nAi; i++) {
+        const AI *a = &g_data.ai[i];
+        AI demo = *a;
+        applyDemoQuota(&demo, 1);
+        jbf(&b, i ? ",{" : "{");
+        jbKS(&b, 1, "id", a->id);
+        jbKS(&b, 0, "service", a->service);
+        jbKS(&b, 0, "plan", a->plan);
+        jbKS(&b, 0, "model", a->model);
+        jbKS(&b, 0, "measure", a->measure);
+        jbKS(&b, 0, "unit", a->unit);
+        jbKS(&b, 0, "note", a->note);
+        jbKN(&b, 0, "sLimit", a->sLimit);
+        jbKN(&b, 0, "lLimit", a->lLimit);
+        jbKS(&b, 0, "sWindow", a->sWindow);
+        jbKS(&b, 0, "lWindow", a->lWindow);
+        jbKN(&b, 0, "demoS", demo.sLeft);
+        jbKN(&b, 0, "demoL", demo.lLeft);
+        jbf(&b, "}");
+    }
+    jbf(&b, "]");
+    jbKey(&b, 0, "types");
+    jbf(&b, "[");
+    for (i = 0; i < g_data.nType; i++) {
+        jbf(&b, i ? ",{" : "{");
+        jbKS(&b, 1, "code", g_data.type[i].code);
+        jbKS(&b, 0, "name", g_data.type[i].name);
+        jbKS(&b, 0, "unit", g_data.type[i].unit);
+        jbf(&b, "}");
+    }
+    jbf(&b, "]");
+    jbKey(&b, 0, "profiles");
+    jbf(&b, "[");
+    for (i = 0; i < g_data.nType; i++)
+        for (j = 0; j < g_data.nAi; j++) {
+            const Profile *p = &g_data.prof[i][j];
+            if (p->grade < 0) continue;
+            jbf(&b, b.p[b.n - 1] == '[' ? "{" : ",{");
+            jbKS(&b, 1, "type", g_data.type[i].code);
+            jbKS(&b, 0, "ai", g_data.ai[j].id);
+            jbKN(&b, 0, "grade", p->grade);
+            jbKN(&b, 0, "sCost", p->sCost);
+            jbKN(&b, 0, "lCost", p->lCost);
+            jbf(&b, "}");
+        }
+    jbf(&b, "]}");
+    return jbDone(&b);
+}
+
+static void webQuota(JBuf *e, int *ne, int nq)
+{
+    char msg[160];
+    int q, side;
+    for (q = 0; q < nq; q++) {
+        const WObj *o = &g_wQuota[q];
+        const char *id = wjGet(o, "id");
+        int a = id != NULL ? findAi(&g_tmp, id) : -1;
+        AI *ai;
+        if (a < 0) {
+            webErr(e, ne, "ai", id != NULL ? id : "", "id", "알 수 없는 ai_id");
+            continue;
+        }
+        ai = &g_tmp.ai[a];
+        for (side = 0; side < 2; side++) {
+            double limit = side ? ai->lLimit : ai->sLimit, left = limit;
+            const char *v = wjGet(o, side ? "l" : "s"), *r = wjGet(o, side ? "lr" : "sr");
+            const char *fv = side ? "l" : "s", *fr = side ? "lr" : "sr";
+            int rel, integer = strcmp(ai->measure, "B") == 0, bad = 0;
+            long long abs;
+            if (limit < 0) continue;
+            if (v != NULL) {
+                if (!parseNum(v, &left)) {
+                    webErr(e, ne, "ai", ai->id, fv, "숫자를 입력하세요.");
+                    bad = 1;
+                } else if (left < 0 || left > limit) {
+                    snprintf(msg, sizeof(msg), "0~%g 사이로 입력하세요.", limit);
+                    webErr(e, ne, "ai", ai->id, fv, msg);
+                    bad = 1;
+                } else if (integer && left != floor(left)) {
+                    webErr(e, ne, "ai", ai->id, fv, "정수로 입력하세요.");
+                    bad = 1;
+                }
+            }
+            rel = defaultReset(ai, side);
+            if (r != NULL && r[0] != '\0') {
+                if (!parseAbsTime(r, &abs)) {
+                    webErr(e, ne, "ai", ai->id, fr, "YYYY-MM-DD HH:MM 형식이 아닙니다.");
+                    bad = 1;
+                } else if (abs - g_baseAbs <= 0) {
+                    snprintf(msg, sizeof(msg), "기준 시각(%s)보다 뒤여야 합니다.", g_nowStr);
+                    webErr(e, ne, "ai", ai->id, fr, msg);
+                    bad = 1;
+                } else if (rel != TIME_NONE && abs - g_baseAbs > rel) {
+                    char lim[24];
+                    fmtAbsTime(rel, lim, sizeof(lim));
+                    snprintf(msg, sizeof(msg), "기준 시각 + 주기(%s)보다 늦을 수 없습니다.", lim);
+                    webErr(e, ne, "ai", ai->id, fr, msg);
+                    bad = 1;
+                } else {
+                    rel = (int)(abs - g_baseAbs);
+                }
+            }
+            if (!bad) setQuota(ai, side, left, rel);
+        }
+    }
+}
+
+static void webTasks(JBuf *e, int *ne, int nt)
+{
+    char msg[160];
+    int k, t;
+    for (k = 0; k < nt; k++) {
+        const WObj *o = &g_wTask[k];
+        const char *id = wjGet(o, "id"), *name = wjGet(o, "name"), *subject = wjGet(o, "subject");
+        const char *type = wjGet(o, "type"), *units = wjGet(o, "units"), *value = wjGet(o, "value");
+        const char *deadline = wjGet(o, "deadline");
+        const char *tid = id != NULL ? id : "";
+        Task tk;
+        int bad = 0;
+        memset(&tk, 0, sizeof(tk));
+        if (id == NULL || id[0] == '\0' || strlen(id) >= sizeof(tk.id)) {
+            webErr(e, ne, "task", tid, "id", "작업 id가 비었거나 너무 깁니다.");
+            bad = 1;
+        } else {
+            for (t = 0; t < g_tmp.nTask; t++)
+                if (strcmp(g_tmp.task[t].id, id) == 0) {
+                    webErr(e, ne, "task", tid, "id", "작업 id가 중복됩니다.");
+                    bad = 1;
+                }
+        }
+        if (name == NULL || name[0] == '\0' || strlen(name) >= sizeof(tk.name)) {
+            snprintf(msg, sizeof(msg), "작업명은 1~%d바이트로 입력하세요.", (int)sizeof(tk.name) - 1);
+            webErr(e, ne, "task", tid, "name", msg);
+            bad = 1;
+        }
+        if (subject == NULL || subject[0] == '\0' || strlen(subject) >= sizeof(tk.subject)) {
+            snprintf(msg, sizeof(msg), "과목은 1~%d바이트로 입력하세요.", (int)sizeof(tk.subject) - 1);
+            webErr(e, ne, "task", tid, "subject", msg);
+            bad = 1;
+        }
+        tk.typeIdx = type != NULL ? findType(&g_tmp, type) : -1;
+        if (tk.typeIdx < 0) {
+            webErr(e, ne, "task", tid, "type", "유형을 고르세요.");
+            bad = 1;
+        }
+        if (units == NULL || !parseInt(units, &tk.units) || tk.units < 1 || tk.units > MAX_UNITS) {
+            snprintf(msg, sizeof(msg), "단위 수는 1~%d 정수입니다.", MAX_UNITS);
+            webErr(e, ne, "task", tid, "units", msg);
+            bad = 1;
+        }
+        if (value == NULL || !parseNum(value, &tk.value) || tk.value < 1 || tk.value > 5) {
+            webErr(e, ne, "task", tid, "value", "중요도는 1~5입니다.");
+            bad = 1;
+        }
+        if (deadline == NULL || !parseTime(deadline, &tk.deadline)) {
+            webErr(e, ne, "task", tid, "deadline", "마감은 YYYY-MM-DD HH:MM 형식입니다.");
+            bad = 1;
+        }
+        if (bad || g_tmp.nTask >= MAX_TASK) continue;
+        copyStr(tk.id, sizeof(tk.id), id);
+        copyStr(tk.name, sizeof(tk.name), name);
+        copyStr(tk.subject, sizeof(tk.subject), subject);
+        copyStr(tk.typeCode, sizeof(tk.typeCode), g_tmp.type[tk.typeIdx].code);
+        copyStr(tk.deadlineStr, sizeof(tk.deadlineStr), deadline);
+        tk.left = tk.units;
+        tk.reason = R_NONE;
+        g_tmp.task[g_tmp.nTask++] = tk;
+    }
+}
+
+static void webRunJson(JBuf *b)
+{
+    const Instance *in = &g_work;
+    const Result *res = &g_result;
+    char s1[64], s2[64], s3[64], s4[64];
+    int i, t, first, nTaskAssigned = 0, nLeft = 0, nAiUsed = 0;
+    for (t = 0; t < in->nTask; t++) {
+        int hit = 0;
+        for (i = 0; i < res->n; i++)
+            if (res->a[i].taskIdx == t) hit = 1;
+        nTaskAssigned += hit;
+        if (in->task[t].left > EPS) nLeft++;
+    }
+    for (t = 0; t < in->nAi; t++) {
+        int hit = 0;
+        for (i = 0; i < res->n; i++)
+            if (res->a[i].aiIdx == t) hit = 1;
+        nAiUsed += hit;
+    }
+    jbf(b, "{");
+    jbKB(b, 1, "ok", 1);
+    jbKS(b, 0, "now", g_nowStr);
+    jbKS(b, 0, "total", fmtG(res->totalValue));
+    jbKN(b, 0, "assignedTasks", nTaskAssigned);
+    jbKN(b, 0, "unassignedTasks", nLeft);
+    jbKN(b, 0, "aiUsed", nAiUsed);
+    jbKey(b, 0, "order");
+    jbf(b, "[");
+    for (i = 0; i < res->n; i++) {
+        const Assign *as = &res->a[i];
+        snprintf(s1, sizeof(s1), "%.4f", as->ratio);
+        fmtEff(as->eff, s2, sizeof(s2));
+        jbf(b, i ? ",{" : "{");
+        jbKN(b, 1, "no", i + 1);
+        jbKS(b, 0, "id", in->task[as->taskIdx].id);
+        jbKS(b, 0, "name", in->task[as->taskIdx].name);
+        jbKB(b, 0, "urgent", as->urgent);
+        jbKS(b, 0, "ratio", s1);
+        jbKS(b, 0, "eff", s2);
+        jbKS(b, 0, "ai", in->ai[as->aiIdx].id);
+        jbKS(b, 0, "units", fmtG(as->amount));
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+    jbKey(b, 0, "blocked");
+    jbf(b, "[");
+    for (i = 0; i < res->nBlock; i++) {
+        jbf(b, i ? ",{" : "{");
+        jbKS(b, 1, "task", in->task[res->blockT[i]].id);
+        jbKS(b, 0, "ai", in->ai[res->blockA[i]].id);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+    jbKey(b, 0, "assign");
+    jbf(b, "[");
+    for (i = 0; i < res->n; i++) {
+        const Assign *as = &res->a[i];
+        const AI *ai = &in->ai[as->aiIdx];
+        fmtLeft(ai->sLimit, as->sAfter, s1, sizeof(s1));
+        fmtLeft(ai->lLimit, as->lAfter, s2, sizeof(s2));
+        jbf(b, i ? ",{" : "{");
+        jbKS(b, 1, "id", in->task[as->taskIdx].id);
+        jbKS(b, 0, "name", in->task[as->taskIdx].name);
+        jbKS(b, 0, "ai", ai->id);
+        jbKS(b, 0, "units", fmtG(as->amount));
+        jbKS(b, 0, "sAfter", s1);
+        jbKS(b, 0, "lAfter", s2);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+    jbKey(b, 0, "unassigned");
+    jbf(b, "[");
+    first = 1;
+    for (t = 0; t < in->nTask; t++) {
+        const Task *tk = &in->task[t];
+        if (tk->left <= EPS) continue;
+        snprintf(s1, sizeof(s1), "%g/%d", tk->left, tk->units);
+        jbf(b, first ? "{" : ",{");
+        jbKS(b, 1, "id", tk->id);
+        jbKS(b, 0, "name", tk->name);
+        jbKS(b, 0, "left", s1);
+        jbKS(b, 0, "reason", reasonText(tk->reason));
+        jbf(b, "}");
+        first = 0;
+    }
+    jbf(b, "]");
+    jbKey(b, 0, "quota");
+    jbf(b, "[");
+    for (i = 0; i < in->nAi; i++) {
+        const AI *a = &in->ai[i];
+        int used = (a->sLimit != -1.0 && a->sLeft != a->sLeft0) || (a->lLimit != -1.0 && a->lLeft != a->lLeft0);
+        fmtLeft(a->sLimit, a->sLeft0, s1, sizeof(s1));
+        fmtLeft(a->sLimit, a->sLeft, s2, sizeof(s2));
+        fmtLeft(a->lLimit, a->lLeft0, s3, sizeof(s3));
+        fmtLeft(a->lLimit, a->lLeft, s4, sizeof(s4));
+        jbf(b, i ? ",{" : "{");
+        jbKS(b, 1, "id", a->id);
+        jbKS(b, 0, "sBefore", s1);
+        jbKS(b, 0, "sAfter", s2);
+        jbKS(b, 0, "lBefore", s3);
+        jbKS(b, 0, "lAfter", s4);
+        jbKN(b, 0, "sLimit", a->sLimit);
+        jbKN(b, 0, "lLimit", a->lLimit);
+        jbKN(b, 0, "sBeforeNum", a->sLeft0);
+        jbKN(b, 0, "sAfterNum", a->sLeft);
+        jbKN(b, 0, "lBeforeNum", a->lLeft0);
+        jbKN(b, 0, "lAfterNum", a->lLeft);
+        fmtAbsTime(a->sLimit == -1.0 ? TIME_NONE : a->sReset, s1, sizeof(s1));
+        fmtAbsTime(a->lLimit == -1.0 ? TIME_NONE : a->lReset, s2, sizeof(s2));
+        jbKS(b, 0, "sReset", s1);
+        jbKS(b, 0, "lReset", s2);
+        jbKB(b, 0, "used", used);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+    jbKey(b, 0, "tasks");
+    jbf(b, "[");
+    for (t = 0; t < in->nTask; t++) {
+        jbf(b, t ? ",{" : "{");
+        jbKS(b, 1, "id", in->task[t].id);
+        jbKB(b, 0, "urgent", in->task[t].urgent);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+    jbKS(b, 0, "explain", g_explain);
+    jbf(b, "}");
+}
+
+EMSCRIPTEN_KEEPALIVE char *web_run(const char *now, const char *quotaJson, const char *tasksJson)
+{
+    JBuf b = { 0 }, e = { 0 };
+    long long abs;
+    int nq, nt, ne = 0, i;
+    if (!g_loaded) return webError("고정 데이터를 먼저 불러오세요.");
+    if (now == NULL || !parseAbsTime(now, &abs)) {
+        jbf(&e, "[");
+        webErr(&e, &ne, "now", "", "now", "기준 시각은 YYYY-MM-DD HH:MM 형식입니다.");
+    } else {
+        g_baseAbs = abs;
+        copyStr(g_nowStr, sizeof(g_nowStr), now);
+        jbf(&e, "[");
+    }
+    if (!wjParse(quotaJson, g_wQuota, MAX_AI * 2, &nq)) {
+        free(e.p);
+        return webError("잔여량 입력을 읽을 수 없습니다.");
+    }
+    if (!wjParse(tasksJson, g_wTask, MAX_TASK + 1, &nt)) {
+        free(e.p);
+        return webError("작업 입력을 읽을 수 없습니다.");
+    }
+    if (nt > MAX_TASK) {
+        free(e.p);
+        return webError("작업은 최대 50개까지입니다.");
+    }
+    if (ne == 0) {
+        g_tmp = g_data;
+        g_tmp.nTask = 0;
+        for (i = 0; i < g_tmp.nAi; i++) setQuotaMax(&g_tmp.ai[i]);
+        webQuota(&e, &ne, nq);
+        webTasks(&e, &ne, nt);
+    }
+    if (ne > 0) {
+        jbf(&e, "]");
+        jbf(&b, "{");
+        jbKB(&b, 1, "ok", 0);
+        jbKS(&b, 0, "message", "입력을 확인하세요.");
+        jbKey(&b, 0, "errors");
+        jbf(&b, "%s}", e.p);
+        free(e.p);
+        return jbDone(&b);
+    }
+    free(e.p);
+    g_data = g_tmp;
+    g_quotaSet = 1;
+    g_work = g_data;
+    runReal(&g_work, &g_result, 2);
+    g_assigned = 1;
+    g_wRun = 1;
+    webRunJson(&b);
+    return jbDone(&b);
+}
+
+EMSCRIPTEN_KEEPALIVE char *web_basic(const char *arg)
+{
+    JBuf b = { 0 };
+    char s[5][48];
+    const Instance *in;
+    const Result *res;
+    const BasicView *v;
+    int i, t, first;
+    if (arg != NULL && strcmp(arg, "example") == 0) {
+        buildKnapsackExample(&g_exIn);
+        runBasic(&g_exIn, 0, &g_exRes, &g_exView);
+        in = &g_exIn;
+        res = &g_exRes;
+        v = &g_exView;
+    } else {
+        int a;
+        if (!g_wRun) return webError("먼저 배분 실행을 한 번 하세요. 기본 모드는 마지막 실행의 잔여량과 작업을 씁니다.");
+        a = arg != NULL ? findAi(&g_data, arg) : -1;
+        if (a < 0) return webError("알 수 없는 ai_id입니다.");
+        g_vRun = g_data;
+        runBasic(&g_vRun, a, &g_vRes, &g_basic);
+        in = &g_vRun;
+        res = &g_vRes;
+        v = &g_basic;
+    }
+    jbf(&b, "{");
+    jbKB(&b, 1, "ok", 1);
+    jbKS(&b, 0, "ai", in->ai[v->ai].id);
+    jbKS(&b, 0, "side", sideName(v->side));
+    snprintf(s[0], 48, "%.2f", res->totalValue);
+    jbKS(&b, 0, "total", s[0]);
+    if (v->side == SIDE_NONE) copyStr(s[0], 48, "한도 없음");
+    else snprintf(s[0], 48, "%.2f / %.2f (%.1f%%)", v->used, v->total, v->total > EPS ? v->used * 100.0 / v->total : 0.0);
+    jbKS(&b, 0, "used", s[0]);
+    jbKey(&b, 0, "order");
+    jbf(&b, "[");
+    for (i = 0; i < v->n; i++) {
+        const Task *tk = &in->task[v->order[i]];
+        fmtEff(v->eff[i], s[0], 48);
+        snprintf(s[1], 48, "%.2f", v->amt[i]);
+        snprintf(s[2], 48, "%.2f", v->gain[i]);
+        fmtRes(v->side, v->resAfter[i], s[3], 48);
+        jbf(&b, i ? ",{" : "{");
+        jbKN(&b, 1, "rank", i + 1);
+        jbKS(&b, 0, "id", tk->id);
+        jbKS(&b, 0, "name", tk->name);
+        jbKN(&b, 0, "units", tk->units);
+        jbKS(&b, 0, "value", fmtG(tk->value));
+        jbKS(&b, 0, "cost", fmtG(v->cost[i]));
+        jbKS(&b, 0, "eff", s[0]);
+        jbKS(&b, 0, "amount", s[1]);
+        jbKS(&b, 0, "gain", s[2]);
+        jbKS(&b, 0, "rest", s[3]);
+        jbKS(&b, 0, "note", v->amt[i] <= EPS ? "자원 없음" : v->amt[i] < tk->units - EPS ? "일부 배분" : "전부");
+        jbf(&b, "}");
+    }
+    jbf(&b, "]");
+    jbKey(&b, 0, "excluded");
+    jbf(&b, "[");
+    first = 1;
+    for (t = 0; t < in->nTask; t++) {
+        int inTarget = 0;
+        const char *why;
+        for (i = 0; i < v->n; i++)
+            if (v->order[i] == t) inTarget = 1;
+        if (inTarget) continue;
+        if (in->task[t].reason == R_NO_AI)
+            why = in->prof[in->task[t].typeIdx][v->ai].grade < 1 ? "이 AI로 처리 불가 (등급 0)" : "이 AI로 처리 불가 (소모량 -2)";
+        else
+            why = reasonText(in->task[t].reason);
+        jbf(&b, first ? "{" : ",{");
+        jbKS(&b, 1, "id", in->task[t].id);
+        jbKS(&b, 0, "name", in->task[t].name);
+        jbKS(&b, 0, "reason", why);
+        jbf(&b, "}");
+        first = 0;
+    }
+    jbf(&b, "]}");
+    return jbDone(&b);
+}
+
+static void webVerifyRandom(JBuf *b)
+{
+    int i;
+    char s[2][32];
+    verifyRandom(10);
+    jbKey(b, 0, "random");
+    jbf(b, "{");
+    jbKN(b, 1, "tests", N_TEST);
+    snprintf(s[0], 32, "%.2f%%", g_avgRate * 100.0);
+    jbKS(b, 0, "avg", s[0]);
+    snprintf(s[0], 32, "%.2f%%", g_avgIgn * 100.0);
+    jbKS(b, 0, "avgIgnore", s[0]);
+    snprintf(s[0], 32, "%.2f%%", g_minRate * 100.0);
+    jbKS(b, 0, "min", s[0]);
+    snprintf(s[0], 32, "%.2f%%", g_minIgn * 100.0);
+    jbKS(b, 0, "minIgnore", s[0]);
+    jbKN(b, 0, "full", g_n100);
+    jbKN(b, 0, "fullIgnore", g_n100Ign);
+    jbKN(b, 0, "over", g_nOver);
+    jbKN(b, 0, "overIgnore", g_nOverIgn);
+    jbKN(b, 0, "causeDeadline", g_causeDl);
+    jbKN(b, 0, "causeInteger", g_causeInt);
+    jbKN(b, 0, "causeOther", g_causeEtc);
+    jbKN(b, 0, "basicViolations", g_basicViol);
+    jbKN(b, 0, "failNo", g_failNo);
+    jbKey(b, 0, "rows");
+    jbf(b, "[");
+    for (i = 0; i < g_nVerify; i++) {
+        const Verify *v = &g_verify[i];
+        snprintf(s[0], 32, "%.1f%%", v->rate * 100.0);
+        snprintf(s[1], 32, "%.1f%%", v->rateIgnore * 100.0);
+        jbf(b, i ? ",{" : "{");
+        jbKN(b, 1, "no", v->no);
+        jbKS(b, 0, "greedy", fmtG(v->greedy));
+        jbKS(b, 0, "ignore", fmtG(v->ignore));
+        jbKS(b, 0, "best", fmtG(v->best));
+        jbKS(b, 0, "rate", s[0]);
+        jbKS(b, 0, "rateIgnore", s[1]);
+        jbKS(b, 0, "cause", v->greedy > v->best + EPS || v->ignore > v->best + EPS ? "오류" : causeText(v));
+        jbKB(b, 0, "below", !isFull(v->rate) || !isFull(v->rateIgnore));
+        jbf(b, "}");
+    }
+    jbf(b, "]}");
+}
+
+static void webVerifyTie(JBuf *b)
+{
+    static const char *desc[2] = { "T2는 tie_x만 가능 -> 부담 작은 tie_y", "T2도 둘 다 가능, 부담 같음 -> 입력 순서" };
+    int c;
+    char s[2][32];
+    verifyTie();
+    jbKey(b, 0, "tie");
+    jbf(b, "[");
+    for (c = 0; c < 2; c++) {
+        double r;
+        int got, expect = c == 0 ? 1 : 0;
+        buildTieCase(&g_vIn, c);
+        memset(g_blocked, 0, sizeof(g_blocked));
+        got = chooseAi(&g_vIn, g_blocked, 0, &r);
+        snprintf(s[0], 32, "%.2f/%.2f", ratioOf(&g_vIn, 0, 0), ratioOf(&g_vIn, 0, 1));
+        snprintf(s[1], 32, "%.2f/%.2f", exclusiveLoad(&g_vIn, g_blocked, 0, 0), exclusiveLoad(&g_vIn, g_blocked, 1, 0));
+        jbf(b, c ? ",{" : "{");
+        jbKS(b, 1, "case", c == 0 ? "A" : "B");
+        jbKS(b, 0, "desc", desc[c]);
+        jbKS(b, 0, "ratio", s[0]);
+        jbKS(b, 0, "load", s[1]);
+        jbKS(b, 0, "expect", g_vIn.ai[expect].id);
+        jbKS(b, 0, "got", got >= 0 ? g_vIn.ai[got].id : "없음");
+        jbKB(b, 0, "ok", g_tieOk[c]);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+}
+
+static void webVerifyCounter(JBuf *b)
+{
+    double v1[2], v2[2];
+    int miss[2], m;
+    char s1[2][128], s2[2][128];
+    verifyCounter();
+    evalTwoPhase(1, &v1[0], &v2[0], &miss[0], s1[0], s2[0], sizeof(s1[0]));
+    evalTwoPhase(0, &v1[1], &v2[1], &miss[1], s1[1], s2[1], sizeof(s1[1]));
+    jbKey(b, 0, "counter");
+    jbf(b, "{");
+    jbKB(b, 1, "ok", g_counterOk);
+    jbKS(b, 0, "text", g_counterText);
+    jbKey(b, 0, "rows");
+    jbf(b, "[");
+    for (m = 0; m < 2; m++) {
+        jbf(b, m ? ",{" : "{");
+        jbKS(b, 1, "mode", m == 0 ? "현실 모드" : "마감 무시 그리디");
+        jbKS(b, 0, "first", s1[m]);
+        jbKS(b, 0, "firstValue", fmtG(v1[m]));
+        jbKS(b, 0, "second", s2[m]);
+        jbKS(b, 0, "secondValue", fmtG(v2[m]));
+        jbKS(b, 0, "total", fmtG(v1[m] + v2[m]));
+        jbKN(b, 0, "missed", miss[m]);
+        jbf(b, "}");
+    }
+    jbf(b, "]}");
+}
+
+static void webVerifyDp(JBuf *b)
+{
+    int i, j, w, xg[MAX_TASK], usedD = 0;
+    double dv, ig, rg, fr;
+    char s[4][32];
+    verifyDp(10);
+    jbKey(b, 0, "dp");
+    jbf(b, "{");
+    jbKN(b, 1, "tests", N_TEST);
+    jbKN(b, 0, "violations", g_dpViol);
+    snprintf(s[0], 32, "%.2f%%", g_dpAvg * 100.0);
+    jbKS(b, 0, "avg", s[0]);
+    snprintf(s[0], 32, "%.2f%%", g_dpMin * 100.0);
+    jbKS(b, 0, "min", s[0]);
+    jbKN(b, 0, "equal", g_dpEqual);
+    jbKey(b, 0, "rows");
+    jbf(b, "[");
+    for (i = 0; i < N_TEST; i++) {
+        const DpRow *r = &g_dpRows[i];
+        snprintf(s[0], 32, "%.2f", r->frac);
+        snprintf(s[1], 32, "%.1f%%", r->rate * 100.0);
+        jbf(b, i ? ",{" : "{");
+        jbKN(b, 1, "no", r->no);
+        jbKN(b, 0, "n", r->n);
+        jbKN(b, 0, "W", r->W);
+        jbKS(b, 0, "frac", s[0]);
+        jbKS(b, 0, "dp", fmtG(r->dp));
+        jbKS(b, 0, "intGreedy", fmtG(r->intg));
+        jbKS(b, 0, "rate", s[1]);
+        jbKB(b, 0, "ok", r->ok);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+    jbKN(b, 0, "exampleNo", g_dpExNo);
+    if (g_dpExNo > 0) {
+        const DpTable *d = &g_dpT;
+        dv = dpSolve(&g_dpEx, &g_dpT);
+        g_vRun = g_dpEx;
+        runBasic(&g_vRun, 0, &g_vRes2, &g_vView);
+        fr = g_vRes2.totalValue;
+        ig = intGreedy(&g_dpEx, &g_vView, xg, &rg);
+        for (j = 0; j < d->n; j++) usedD += d->x[j] * d->cost[j];
+        jbKey(b, 0, "example");
+        jbf(b, "{");
+        jbKN(b, 1, "W", d->W);
+        jbKS(b, 0, "frac", fmtG(fr));
+        jbKS(b, 0, "dp", fmtG(dv));
+        jbKS(b, 0, "intGreedy", fmtG(ig));
+        jbKS(b, 0, "restGreedy", fmtG(rg));
+        jbKN(b, 0, "restDp", d->W - usedD);
+        jbKey(b, 0, "items");
+        jbf(b, "[");
+        for (j = 0; j < d->n; j++) {
+            snprintf(s[0], 32, "%.3f", d->value[j] / d->cost[j]);
+            jbf(b, j ? ",{" : "{");
+            jbKS(b, 1, "id", g_dpEx.task[d->task[j]].id);
+            jbKN(b, 0, "units", d->units[j]);
+            jbKS(b, 0, "value", fmtG(d->value[j]));
+            jbKN(b, 0, "cost", d->cost[j]);
+            jbKS(b, 0, "eff", s[0]);
+            jbKN(b, 0, "dpUnits", d->x[j]);
+            jbf(b, "}");
+        }
+        jbf(b, "]");
+        jbKey(b, 0, "table");
+        jbf(b, "[");
+        for (i = 0; i <= d->n; i++) {
+            jbf(b, i ? ",[" : "[");
+            for (w = 0; w <= d->W; w++) jbf(b, w ? ",%.10g" : "%.10g", d->dp[i][w]);
+            jbf(b, "]");
+        }
+        jbf(b, "]");
+        jbKey(b, 0, "compare");
+        jbf(b, "[");
+        for (i = 0; i < g_vView.n; i++) {
+            int t = g_vView.order[i], k = itemOf(d, t), xd = k >= 0 ? d->x[k] : 0;
+            snprintf(s[0], 32, "%.3f", g_vView.eff[i]);
+            snprintf(s[1], 32, "%.2f", g_vView.amt[i]);
+            jbf(b, i ? ",{" : "{");
+            jbKS(b, 1, "id", g_dpEx.task[t].id);
+            jbKS(b, 0, "eff", s[0]);
+            jbKN(b, 0, "intGreedy", xg[i]);
+            jbKN(b, 0, "dp", xd);
+            jbKS(b, 0, "frac", s[1]);
+            jbf(b, "}");
+        }
+        jbf(b, "]}");
+    }
+    jbf(b, "}");
+}
+
+static void webVerifyTime(JBuf *b)
+{
+    int i;
+    char s[4][32];
+    verifyTime();
+    jbKey(b, 0, "time");
+    jbf(b, "[");
+    for (i = 0; i < g_nTime; i++) {
+        const TimeRow *r = &g_timeRows[i];
+        snprintf(s[0], 32, "%.4f", r->greedyMs);
+        snprintf(s[1], 32, "%.4f", r->dpMs);
+        if (r->state == 1) snprintf(s[2], 32, "시간 초과(>%d초)", TIME_LIMIT_SEC);
+        else if (r->state == 2) copyStr(s[2], 32, "시간 초과(건너뜀)");
+        else snprintf(s[2], 32, "%.4f", r->bfMs);
+        if (r->state) copyStr(s[3], 32, "-");
+        else snprintf(s[3], 32, "%.1f%%", r->rate * 100.0);
+        jbf(b, i ? ",{" : "{");
+        jbKN(b, 1, "n", r->n);
+        jbKS(b, 0, "greedy", s[0]);
+        jbKS(b, 0, "dp", s[1]);
+        jbKS(b, 0, "brute", s[2]);
+        jbKS(b, 0, "rate", s[3]);
+        jbKB(b, 0, "timeout", r->state != 0);
+        jbf(b, "}");
+    }
+    jbf(b, "]");
+}
+
+EMSCRIPTEN_KEEPALIVE char *web_verify(const char *part)
+{
+    JBuf b = { 0 };
+    if (part == NULL) return webError("검증 항목이 없습니다.");
+    jbf(&b, "{");
+    jbKB(&b, 1, "ok", 1);
+    jbKS(&b, 0, "part", part);
+    if (strcmp(part, "random") == 0) webVerifyRandom(&b);
+    else if (strcmp(part, "tie") == 0) webVerifyTie(&b);
+    else if (strcmp(part, "counter") == 0) webVerifyCounter(&b);
+    else if (strcmp(part, "dp") == 0) webVerifyDp(&b);
+    else if (strcmp(part, "time") == 0) webVerifyTime(&b);
+    else {
+        free(b.p);
+        return webError("알 수 없는 검증 항목입니다.");
+    }
+    jbf(&b, "}");
+    return jbDone(&b);
+}
+
+EMSCRIPTEN_KEEPALIVE void web_free(char *p)
+{
+    free(p);
+}
+#endif
+
+#ifndef __EMSCRIPTEN__
 // 기준 시각 입력 후 메인 메뉴 반복
 int main(void)
 {
@@ -3974,3 +4931,4 @@ int main(void)
     printf("프로그램을 종료합니다.\n");
     return 0;
 }
+#endif

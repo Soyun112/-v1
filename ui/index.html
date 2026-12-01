@@ -55,7 +55,7 @@
           <svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg><span>검증</span>
         </button>
     </div>
-    <div class="local-mode"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>로컬 파일 모드</div>
+    <div class="local-mode"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>WebAssembly 엔진 (main.c)</div>
   </aside>
 
   <main class="workspace">
@@ -63,20 +63,26 @@
       <header class="cover">
         <div class="cover-copy">
           <h1>AI 과제 배분 <span>대시보드</span></h1>
-          <p>AI별 남은 사용 한도와 과제 배분 결과를 살펴보고,<br class="wide-break"> 그리디와 완전 탐색의 검증 결과를 비교하세요.</p>
+          <p>AI별 남은 사용 한도와 과제를 입력하면 main.c의 그리디가 배분하고,<br class="wide-break"> 완전 탐색·DP로 검증한 결과를 바로 보여 줍니다.</p>
         </div>
         <div class="console-art" aria-hidden="true"></div>
       </header>
-      <section class="upload" aria-labelledby="upload-title">
-        <span class="upload-mark"><svg class="icon" aria-hidden="true"><use href="#i-upload"></use></svg></span>
+      <section class="upload" aria-labelledby="run-title">
+        <span class="upload-mark"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg></span>
         <div class="upload-copy">
-          <h2 id="upload-title">결과 CSV 불러오기</h2>
-          <p id="file-status" aria-live="polite">data/ai.csv와 output 폴더의 result_*.csv 6개를 선택하세요. 폴더가 다르면 두 번에 나눠 선택해도 됩니다.</p>
+          <h2 id="run-title">기준 시각과 배분 실행</h2>
+          <p id="engine-status" aria-live="polite">엔진과 고정 데이터를 불러오는 중입니다.</p>
         </div>
-        <label class="file-button">
-          <svg class="icon" aria-hidden="true"><use href="#i-folder-open"></use></svg>파일 선택
-          <input type="file" id="csv-files" accept=".csv,text/csv" multiple aria-label="CSV 파일 선택" aria-describedby="file-status">
-        </label>
+        <div class="run-controls">
+          <div class="field">
+            <label for="base-time">기준 시각</label>
+            <input type="datetime-local" id="base-time" required aria-describedby="base-time-error">
+            <span class="field-error" id="base-time-error" aria-live="polite"></span>
+          </div>
+          <button type="button" class="file-button run-button" id="run-button" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#i-assign"></use></svg>배분 실행
+          </button>
+        </div>
       </section>
     </div>
 
@@ -85,9 +91,15 @@
       <div class="overview">
         <article class="card status-card">
           <header class="card-head">
-            <h3><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>AI별 사용 한도 (배분 전/후)</h3>
-            <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>ai.csv</code> <code>result_quota.csv</code></span>
+            <h3><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>AI별 잔여량 입력</h3>
+            <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>data/ai.csv</code></span>
           </header>
+          <div class="toolbar" role="group" aria-label="잔여량 입력 방식">
+            <button type="button" class="choice-button" data-quota-mode="max" aria-pressed="true">전부 최대치</button>
+            <button type="button" class="choice-button" data-quota-mode="demo" aria-pressed="false">데모 값</button>
+            <button type="button" class="choice-button" data-quota-mode="manual" aria-pressed="false">직접 입력</button>
+            <span class="toolbar-note" id="quota-mode-note"></span>
+          </div>
           <div id="status-content">
             <div class="empty status-empty">
               <svg class="archive-art" viewBox="0 0 120 84" aria-hidden="true">
@@ -106,28 +118,28 @@
                   <path d="M51 61h17"/>
                 </g>
               </svg>
-              <p>CSV 파일을 불러오세요</p>
+              <p>고정 데이터를 불러오는 중입니다</p>
             </div>
           </div>
         </article>
         <aside class="card file-index" aria-labelledby="files-heading">
-          <header class="card-head"><h3 id="files-heading"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>CSV 파일 안내</h3></header>
+          <header class="card-head"><h3 id="files-heading"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>데이터 안내</h3></header>
           <div class="file-groups">
             <section aria-labelledby="input-files-heading">
-              <h4 id="input-files-heading">입력 파일 (data)</h4>
+              <h4 id="input-files-heading">고정 데이터 (ui/data)</h4>
               <dl class="file-list">
-                <div><dt><code>ai.csv</code></dt><dd data-file-state="ai.csv">AI 상태</dd></div>
+                <div><dt><code>ai.csv</code></dt><dd data-file-state="ai.csv">AI·한도·주기</dd></div>
+                <div><dt><code>types.csv</code></dt><dd data-file-state="types.csv">작업 유형</dd></div>
+                <div><dt><code>profiles.csv</code></dt><dd data-file-state="profiles.csv">등급·소모량</dd></div>
+                <div><dt><code>tasks.csv</code></dt><dd data-file-state="tasks.csv">예시 작업</dd></div>
               </dl>
             </section>
             <section aria-labelledby="result-files-heading">
-              <h4 id="result-files-heading">결과 파일 (output)</h4>
+              <h4 id="result-files-heading">현재 입력</h4>
               <dl class="file-list">
-                <div><dt><code>result_assign.csv</code></dt><dd data-file-state="result_assign.csv">배분 결과</dd></div>
-                <div><dt><code>result_unassigned.csv</code></dt><dd data-file-state="result_unassigned.csv">미처리 작업</dd></div>
-                <div><dt><code>result_tasks.csv</code></dt><dd data-file-state="result_tasks.csv">작업 목록</dd></div>
-                <div><dt><code>result_quota.csv</code></dt><dd data-file-state="result_quota.csv">한도 전/후</dd></div>
-                <div><dt><code>result_verify.csv</code></dt><dd data-file-state="result_verify.csv">검증</dd></div>
-                <div><dt><code>result_summary.csv</code></dt><dd data-file-state="result_summary.csv">요약</dd></div>
+                <div><dt>잔여량</dt><dd id="state-quota">전부 최대치</dd></div>
+                <div><dt>작업</dt><dd id="state-tasks">0개</dd></div>
+                <div><dt>마지막 배분</dt><dd id="state-run">실행 전</dd></div>
               </dl>
             </section>
           </div>
@@ -137,15 +149,63 @@
 
     <section class="panel" role="tabpanel" id="panel-tasks" aria-labelledby="tab-tasks" tabindex="0" hidden>
       <h2 class="panel-title">작업 목록</h2>
+      <article class="card" id="task-form-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>작업 추가</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>data/types.csv</code></span>
+        </header>
+        <form class="task-form" id="task-form" novalidate>
+          <div class="field">
+            <label for="task-name">작업명</label>
+            <input type="text" id="task-name" autocomplete="off" aria-describedby="task-name-error">
+            <span class="field-error" id="task-name-error" aria-live="polite"></span>
+          </div>
+          <div class="field">
+            <label for="task-subject">과목</label>
+            <input type="text" id="task-subject" autocomplete="off" aria-describedby="task-subject-error">
+            <span class="field-error" id="task-subject-error" aria-live="polite"></span>
+          </div>
+          <div class="field field-wide">
+            <span class="field-label" id="task-type-label">유형 (괄호 = 1단위 기준)</span>
+            <div class="choice-group" id="task-type" role="group" aria-labelledby="task-type-label" aria-describedby="task-type-error"></div>
+            <span class="field-error" id="task-type-error" aria-live="polite"></span>
+          </div>
+          <div class="field">
+            <label for="task-units">단위 수 (1~20)</label>
+            <input type="number" id="task-units" min="1" max="20" step="1" inputmode="numeric" aria-describedby="task-units-hint task-units-error">
+            <span class="field-hint" id="task-units-hint"></span>
+            <span class="field-error" id="task-units-error" aria-live="polite"></span>
+          </div>
+          <div class="field">
+            <span class="field-label" id="task-value-label">중요도 (1~5)</span>
+            <div class="choice-group" id="task-value" role="group" aria-labelledby="task-value-label" aria-describedby="task-value-error"></div>
+            <span class="field-error" id="task-value-error" aria-live="polite"></span>
+          </div>
+          <div class="field">
+            <label for="task-deadline">마감</label>
+            <input type="datetime-local" id="task-deadline" aria-describedby="task-deadline-error">
+            <span class="field-error" id="task-deadline-error" aria-live="polite"></span>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="file-button"><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>작업 추가</button>
+          </div>
+        </form>
+      </article>
       <article class="card" id="tasks-card">
         <header class="card-head">
           <h3><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>과제 작업 목록</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_tasks.csv</code></span>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>data/tasks.csv</code></span>
         </header>
+        <div class="toolbar">
+          <button type="button" class="choice-button" id="load-example">예시 작업 불러오기</button>
+          <button type="button" class="choice-button" id="clear-tasks">전부 지우기</button>
+          <span class="toolbar-note" id="tasks-note" aria-live="polite"></span>
+        </div>
         <div class="table-scroll" role="region" aria-label="과제 작업 목록 표" tabindex="0" hidden>
           <table aria-label="과제 작업 목록">
             <thead>
               <tr>
+                <th scope="col">ID</th>
                 <th scope="col">작업명</th>
                 <th scope="col">과목</th>
                 <th scope="col">유형</th>
@@ -153,6 +213,7 @@
                 <th scope="col">가치(1~5)</th>
                 <th scope="col">마감</th>
                 <th scope="col">마감 임박</th>
+                <th scope="col">삭제</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -160,19 +221,56 @@
         </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>작업이 없습니다. 예시 작업을 불러오거나 직접 추가하세요</p>
         </div>
       </article>
     </section>
 
     <section class="panel" role="tabpanel" id="panel-assign" aria-labelledby="tab-assign" tabindex="0" hidden>
       <h2 class="panel-title">배분 결과</h2>
+      <article class="card" id="run-summary-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>배분 요약</h3>
+          <span class="file-tag" id="run-time-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>현실 모드</span>
+        </header>
+        <dl class="metrics" id="assign-metrics" hidden></dl>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg></span>
+          <p>배분 실행을 누르세요</p>
+        </div>
+      </article>
+      <article class="card" id="order-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>처리 순서</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>마감 임박 우선, 그 안에서 효율 높은 순</span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="처리 순서 표" tabindex="0" hidden>
+          <table aria-label="처리 순서">
+            <thead>
+              <tr>
+                <th scope="col">순서</th>
+                <th scope="col">작업</th>
+                <th scope="col">마감 임박</th>
+                <th scope="col">소모 비율</th>
+                <th scope="col">선택시점효율</th>
+                <th scope="col">배정 AI</th>
+                <th scope="col">단위</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p class="table-note">매 선택마다 잔여량을 반영해 효율을 다시 계산하므로 전체 순서는 내림차순이 아닐 수 있음</p>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
+          <p>배분 실행을 누르세요</p>
+        </div>
+      </article>
       <article class="card" id="assign-card">
         <header class="card-head">
           <h3><svg class="icon" aria-hidden="true"><use href="#i-assign"></use></svg>AI별 작업 배분</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_assign.csv</code> <code>result_summary.csv</code></span>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_assign.csv</code></span>
         </header>
-        <dl class="metrics" id="assign-metrics" hidden></dl>
         <div class="table-scroll" role="region" aria-label="AI별 작업 배분 표" tabindex="0" hidden>
           <table aria-label="AI별 작업 배분">
             <thead>
@@ -189,7 +287,7 @@
         </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>배분 실행을 누르세요</p>
         </div>
       </article>
       <article class="card" id="quota-card">
@@ -206,6 +304,7 @@
                 <th scope="col">배분 후 세션 잔여</th>
                 <th scope="col">배분 전 주간 잔여</th>
                 <th scope="col">배분 후 주간 잔여</th>
+                <th scope="col">사용</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -213,7 +312,18 @@
         </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>배분 실행을 누르세요</p>
+        </div>
+      </article>
+      <article class="card" id="explain-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>처음 두 번의 선택 설명</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>이 시점 기준</span>
+        </header>
+        <pre class="explain-text" id="explain-text" hidden></pre>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg></span>
+          <p>배분 실행을 누르세요</p>
         </div>
       </article>
     </section>
@@ -240,43 +350,40 @@
         </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>배분 실행을 누르세요</p>
         </div>
       </article>
     </section>
 
     <section class="panel" role="tabpanel" id="panel-verify" aria-labelledby="tab-verify" tabindex="0" hidden>
       <h2 class="panel-title">검증</h2>
+      <article class="card" id="verify-control-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg>검증 실행</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>main.c의 검증 함수를 그대로 실행</span>
+        </header>
+        <div class="toolbar" role="group" aria-label="검증 항목">
+          <button type="button" class="choice-button" data-verify="random">무작위 비교 100회</button>
+          <button type="button" class="choice-button" data-verify="tie">동률 고정 테스트</button>
+          <button type="button" class="choice-button" data-verify="counter">반례</button>
+          <button type="button" class="choice-button" data-verify="dp">DP 비교</button>
+          <button type="button" class="choice-button" data-verify="all">전부 실행</button>
+        </div>
+        <div class="toolbar" role="group" aria-label="실행 시간 측정">
+          <button type="button" class="choice-button" data-verify="time">실행 시간 측정</button>
+          <span class="toolbar-note">완전 탐색이 오래 걸려 수십 초가 걸릴 수 있습니다</span>
+        </div>
+        <p class="run-state" id="verify-state" aria-live="polite">실행할 항목을 고르세요</p>
+      </article>
       <article class="card" id="verify-metrics-card">
         <header class="card-head">
-          <h3><svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg>검증 요약</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_summary.csv</code></span>
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg>무작위 비교 요약</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>그리디 vs 완전 탐색</span>
         </header>
         <dl class="metrics" id="verify-metrics" hidden></dl>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-verify"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
-        </div>
-      </article>
-      <article class="card" id="summary-card">
-        <header class="card-head">
-          <h3><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>요약 항목 전체</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_summary.csv</code></span>
-        </header>
-        <div class="table-scroll" role="region" aria-label="요약 항목 표" tabindex="0" hidden>
-          <table aria-label="요약 항목">
-            <thead>
-              <tr>
-                <th scope="col">항목</th>
-                <th scope="col">값</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="empty">
-          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>무작위 비교를 실행하세요</p>
         </div>
       </article>
       <article class="card" id="verify-card">
@@ -294,6 +401,7 @@
                 <th scope="col">완전 탐색 결과</th>
                 <th scope="col">그리디 달성률</th>
                 <th scope="col">마감 무시 달성률</th>
+                <th scope="col">원인</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -301,18 +409,167 @@
         </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-tray"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>무작위 비교를 실행하세요</p>
+        </div>
+      </article>
+      <article class="card" id="tie-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>동률 고정 테스트</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>tie-break</span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="동률 고정 테스트 표" tabindex="0" hidden>
+          <table aria-label="동률 고정 테스트">
+            <thead>
+              <tr>
+                <th scope="col">경우</th>
+                <th scope="col">설명</th>
+                <th scope="col">비율 x/y</th>
+                <th scope="col">단독부담 x/y</th>
+                <th scope="col">예상</th>
+                <th scope="col">실제</th>
+                <th scope="col">일치</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg></span>
+          <p>동률 고정 테스트를 실행하세요</p>
         </div>
       </article>
       <article class="card" id="counter-card">
         <header class="card-head">
           <h3><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>반례 설명</h3>
-          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_summary.csv</code></span>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>현실 모드 vs 마감 무시 그리디</span>
         </header>
         <div id="counterexample" class="counter-text" hidden></div>
+        <div class="table-scroll" role="region" aria-label="반례 비교 표" tabindex="0" hidden>
+          <table aria-label="반례 비교">
+            <thead>
+              <tr>
+                <th scope="col">방식</th>
+                <th scope="col">1차 처리</th>
+                <th scope="col">1차 가치</th>
+                <th scope="col">2차 처리</th>
+                <th scope="col">2차 가치</th>
+                <th scope="col">합계</th>
+                <th scope="col">놓친 마감 임박</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
         <div class="empty">
           <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg></span>
-          <p>CSV 파일을 불러오세요</p>
+          <p>반례를 실행하세요</p>
+        </div>
+      </article>
+      <article class="card" id="dp-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>DP 비교 (유계 배낭)</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_dp.csv</code></span>
+        </header>
+        <dl class="metrics" id="dp-metrics" hidden></dl>
+        <p class="table-note" id="dp-formula" hidden>dp[i][w] = max(k = 0..min(u_i, w / c_i)) { dp[i-1][w - k*c_i] + k*v_i }, 시간 복잡도 O(작업 수 × 최대 단위 × 자원)</p>
+        <div class="table-scroll" role="region" aria-label="DP 비교 표" tabindex="0" hidden>
+          <table aria-label="DP 비교">
+            <thead>
+              <tr>
+                <th scope="col">테스트</th>
+                <th scope="col">작업 수</th>
+                <th scope="col">자원</th>
+                <th scope="col">분할 그리디</th>
+                <th scope="col">DP 최적</th>
+                <th scope="col">정수 그리디</th>
+                <th scope="col">정수/DP</th>
+                <th scope="col">순서 성립</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
+          <p>DP 비교를 실행하세요</p>
+        </div>
+      </article>
+      <article class="card" id="dp-example-card" hidden>
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>정수 그리디 &lt; DP 사례</h3>
+          <span class="file-tag" id="dp-example-tag"></span>
+        </header>
+        <div id="dp-example"></div>
+      </article>
+      <article class="card" id="time-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>실행 시간 측정</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg><code>result_time.csv</code></span>
+        </header>
+        <div class="table-scroll" role="region" aria-label="실행 시간 표" tabindex="0" hidden>
+          <table aria-label="실행 시간">
+            <thead>
+              <tr>
+                <th scope="col">n</th>
+                <th scope="col">그리디 ms</th>
+                <th scope="col">DP ms</th>
+                <th scope="col">완전 탐색 ms</th>
+                <th scope="col">그리디 달성률</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p class="table-note">브라우저의 WebAssembly에서 잰 값이라 콘솔 실행과 숫자가 다를 수 있음</p>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg></span>
+          <p>실행 시간 측정을 실행하세요</p>
+        </div>
+      </article>
+      <article class="card" id="basic-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>기본 모드 (분할 배낭)</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>AI 하나, 자원 하나, 소수 단위</span>
+        </header>
+        <div class="toolbar" role="group" aria-label="기본 모드 대상" id="basic-choices">
+          <button type="button" class="choice-button" data-basic="example">예제 (손 계산 확인)</button>
+        </div>
+        <p class="table-note" id="basic-note">AI를 고르면 마지막 배분 실행의 잔여량과 작업으로 계산합니다</p>
+        <dl class="metrics" id="basic-metrics" hidden></dl>
+        <div class="table-scroll" role="region" aria-label="기본 모드 결과 표" tabindex="0" hidden>
+          <table aria-label="기본 모드 결과">
+            <thead>
+              <tr>
+                <th scope="col">순위</th>
+                <th scope="col">작업</th>
+                <th scope="col">단위</th>
+                <th scope="col">단위당 가치</th>
+                <th scope="col">단위당 소모</th>
+                <th scope="col">효율</th>
+                <th scope="col">배분 단위</th>
+                <th scope="col">얻은 가치</th>
+                <th scope="col">남은 자원</th>
+                <th scope="col">비고</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg></span>
+          <p>예제나 AI를 고르세요</p>
+        </div>
+        <div id="basic-excluded" hidden></div>
+      </article>
+      <article class="card" id="log-card">
+        <header class="card-head">
+          <h3><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>콘솔 출력</h3>
+          <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>마지막 실행</span>
+        </header>
+        <pre class="explain-text" id="log-text" hidden></pre>
+        <div class="empty">
+          <span class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg></span>
+          <p>검증을 실행하면 콘솔과 같은 출력이 여기에 표시됩니다</p>
         </div>
       </article>
     </section>
@@ -334,14 +591,6 @@
       <div>
         <dt>주간 한도 (긴 주기)</dt>
         <dd data-field="long"></dd>
-      </div>
-      <div>
-        <dt>세션 재설정 시각</dt>
-        <dd data-field="shortReset"></dd>
-      </div>
-      <div>
-        <dt>주간 재설정 시각</dt>
-        <dd data-field="longReset"></dd>
       </div>
       <div>
         <dt>다음 재설정</dt>

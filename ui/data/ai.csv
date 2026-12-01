@@ -1,0 +1,8 @@
+ai_id,service,plan,model,measure_type,unit,short_limit,short_left,short_window,short_reset,long_limit,long_left,long_window,long_reset,note
+claude_paid,Claude,유료,Opus 5.5,A,%,100,100,5h,-1,100,100,1w,-1,세션·주간 % 정수 표시
+gpt_paid,ChatGPT,유료,GPT-6 Astra (Work),A,%,-1,-1,-,-1,100,100,1w,-1,"Work 사용량만 집계, 채팅 미포함"
+gemini_school,Gemini,학교,Gemini 4 Neon (심층 분석 / 사고 수준 보통),B,회,25,25,4h,-1,-1,-1,-,-1,"사용량 표시 없음, 4시간 25회 기준"
+liner_free,Liner,무료,-,A,크레딧,-1,-1,-,-1,100,100,1mo,-1,"월 100 충전, 이월 없음"
+perplexity_free,Perplexity,무료,Pro Search,B,회,3,3,1d,-1,-1,-1,-,-1,Pro Search 하루 3회
+manus_free,Manus,무료,Manus 2.0 Lite,A,크레딧,300,300,1d,-1,-1,-1,-,-1,매일 리프레시 300 (월 1500 상한)
+canva_free,Canva,무료,-,A,%,-1,-1,-,-1,100,100,1mo,-1,월간 AI 사용률 %
