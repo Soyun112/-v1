@@ -1999,10 +1999,29 @@ static int g_randDone, g_tieDone, g_counterDone;
 static double g_cntReal[3], g_cntIgn[3];
 static int g_cntMissReal, g_cntMissIgn;
 
+static unsigned int g_rng = 1;
+
+// 난수 시드 설정 (0이면 xorshift가 멈추므로 1로)
+static void rngSeed(unsigned int seed)
+{
+    g_rng = seed ? seed : 1u;
+}
+
+// xorshift32: 콘솔(MSVC)과 웹(Emscripten)에서 같은 수열을 내는 난수
+static unsigned int rngNext(void)
+{
+    unsigned int x = g_rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_rng = x;
+    return x;
+}
+
 // [lo, hi] 정수 난수
 static int rnd(int lo, int hi)
 {
-    return lo + rand() % (hi - lo + 1);
+    return lo + (int)(rngNext() % (unsigned int)(hi - lo + 1));
 }
 
 // 모든 조합을 profile 없음(grade -1, cost -2)으로
@@ -2084,15 +2103,25 @@ static void genRandom(Instance *in)
         if (sL != -1.0 && sLeft == -1.0) in->ai[a].sLeft = in->ai[a].sLeft0 = -1.0;
     }
     for (t = 0; t < in->nTask; t++) {
+        int units, value, deadline;
         in->type[t].id = t + 1;
         snprintf(in->type[t].code, sizeof(in->type[t].code), "ty%d", t + 1);
         for (a = 0; a < in->nAi; a++) {
             int g = rnd(0, 2);
+            double sc, lc;
             if (g == 0) setProf(in, t, a, 0, -2.0, -2.0);
-            else setProf(in, t, a, g, rnd(1, 10) == 1 ? -1.0 : rnd(1, 5), rnd(1, 10) == 1 ? -1.0 : rnd(1, 8));
+            else {
+                // 인자 안에서 rnd를 여러 번 부르면 컴파일러마다 순서가 달라 변수로 순서를 고정
+                sc = rnd(1, 10) == 1 ? -1.0 : rnd(1, 5);
+                lc = rnd(1, 10) == 1 ? -1.0 : rnd(1, 8);
+                setProf(in, t, a, g, sc, lc);
+            }
         }
         snprintf(id, sizeof(id), "T%d", t + 1);
-        setTask(in, t, id, id, t, rnd(1, 3), rnd(1, 5), rnd(1, 10) == 1 ? -rnd(1, 300) : rnd(30, 3000));
+        units = rnd(1, 3);
+        value = rnd(1, 5);
+        deadline = rnd(1, 10) == 1 ? -rnd(1, 300) : rnd(30, 3000);
+        setTask(in, t, id, id, t, units, value, deadline);
     }
     in->now = 0;
 }
@@ -2295,7 +2324,7 @@ static void verifyRandom(int showRows)
     int i, shown = 0;
     double sum = 0.0, sumIg = 0.0;
     char b[6][32];
-    srand(VERIFY_SEED);
+    rngSeed(VERIFY_SEED);
     g_nVerify = 0;
     g_n100 = g_nOver = g_basicViol = 0;
     g_n100Ign = g_nOverIgn = 0;
@@ -2303,7 +2332,7 @@ static void verifyRandom(int showRows)
     g_minRate = 1e9;
     g_minIgn = 1e9;
     g_failNo = 0;
-    printf("\n[1. 무작위 비교] srand(%d), AI 2~3개, 작업 4~6개, 작업당 1~3단위, %d회\n", VERIFY_SEED, N_TEST);
+    printf("\n[1. 무작위 비교] seed %d (xorshift32), AI 2~3개, 작업 4~6개, 작업당 1~3단위, %d회\n", VERIFY_SEED, N_TEST);
     printf("  그리디 = 현실 모드, 마감무시 = 현실 모드에서 마감 임박 우선만 끈 것\n");
     printRule(84);
     printCell("테스트번호", 10, 1);
@@ -2849,11 +2878,11 @@ static void verifyDp(int showRows)
     long long sumOps = 0, maxOps = 0;
     double sum = 0.0;
     char b[8][32];
-    srand(DP_SEED);
+    rngSeed(DP_SEED);
     g_dpViol = g_dpEqual = g_dpExNo = 0;
     g_dpMin = 1e9;
     printf("\n[5. DP 비교] AI 하나, 자원 하나, 정수 단위 = 유계 배낭\n");
-    printf("  srand(%d), %d회, 작업 4~10개, 단위 1~5, 단위당 가치 1~5, 단위당 소모 1~8(정수), 자원 10~60\n", DP_SEED, N_TEST);
+    printf("  seed %d (xorshift32), %d회, 작업 4~10개, 단위 1~5, 단위당 가치 1~5, 단위당 소모 1~8(정수), 자원 10~60\n", DP_SEED, N_TEST);
     printf("  분할 그리디 = 기본 모드(소수 배분) / DP = dp[i][w] 정수 최적 / 정수 그리디 = 효율순으로 넣되 정수 단위로 내림\n");
     printf("  점화식: dp[i][w] = max(k = 0..min(u_i, w / c_i)) { dp[i-1][w - k*c_i] + k*v_i },  dp[0][w] = 0\n");
     printRule(86);
@@ -2993,8 +3022,8 @@ static void verifyTime(void)
     clock_t st, el = 0, minClk = (clock_t)(TIME_MIN_MS * CLOCKS_PER_SEC / 1000);
     double gv[TIME_CASES], bv[TIME_CASES], sumRate;
     char b[5][32];
-    srand(TIME_SEED);
-    printf("\n[6. 실행 시간 측정] srand(%d), AI 3개, 작업 n개(단위 1~3), n마다 무작위 입력 %d개, clock()으로 측정\n", TIME_SEED, TIME_CASES);
+    rngSeed(TIME_SEED);
+    printf("\n[6. 실행 시간 측정] seed %d (xorshift32), AI 3개, 작업 n개(단위 1~3), n마다 무작위 입력 %d개, clock()으로 측정\n", TIME_SEED, TIME_CASES);
     printf("  입력 %d개를 한 묶음으로 실행하고, 묶음 실행이 %dms보다 짧으면 %dms가 넘을 때까지 반복해 입력 하나당 평균을 냄\n", TIME_CASES,
            TIME_MIN_MS, TIME_MIN_MS);
     printf("  DP는 같은 입력을 ai1 하나·주간 잔여 하나로 줄여 실행. 그리디 달성률 = 입력 %d개의 그리디 / 완전탐색 평균\n", TIME_CASES);
