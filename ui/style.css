@@ -721,3 +721,14 @@ tr.is-target td, .is-target { box-shadow: inset 4px 0 0 var(--apricot); }
 @media (max-width: 54rem) {
   .topbar { position: static; }
 }
+:root { --mono: "D2Coding", "Nanum Gothic Coding", "NanumGothicCoding", "IBM Plex Mono", Consolas, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", monospace; }
+pre, code, .explain-text { font-family: var(--mono); }
+.page .card, .page tr, .page h2 { scroll-margin-top: 1rem; }
+.local-mode span { line-height: 1.45; }
+.head-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.algo-input-line { padding: .7rem 1rem; border: 1px solid #c3cdb9; border-radius: 8px; background: #eaf0dd; color: #213e30; font-weight: 650; }
+.page > .stale-banner { margin: 0; }
+.rate-low { color: #b42318; font-weight: 750; }
+.rec-bar-row.is-idle { opacity: .45; }
+.filter-bar .choice-button { margin-left: auto; }
+.row-button { white-space: nowrap; }

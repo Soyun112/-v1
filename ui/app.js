@@ -21,6 +21,7 @@ const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 const data = { ai: [], types: [], profiles: [], exampleTasks: [] };
 const rec = {
+  runId: 0,
   quota: new Map(),
   tasks: [],
   form: { type: null, value: 3 },
@@ -28,7 +29,7 @@ const rec = {
   lastInput: null,
   stale: false
 };
-const algo = { input: null, last: null, compare: {} };
+const algo = { input: null, last: null, compare: {}, recRun: 0, opened: false };
 let ready = false;
 let busy = 0;
 
@@ -193,13 +194,8 @@ function urgentFlag(urgent) {
 
 function rateCell(text) {
   const value = parseFloat(text);
-  if (Number.isFinite(value) && value < 100) return el("span", "flag", text);
+  if (Number.isFinite(value) && value < 100) return el("span", "rate-low", text);
   return document.createTextNode(text);
-}
-
-function isBelow(text) {
-  const value = parseFloat(text);
-  return Number.isFinite(value) && value < 100;
 }
 
 function pad(n) {
@@ -299,6 +295,7 @@ function markRecStale() {
     rec.stale = true;
     document.getElementById("rec-stale").hidden = false;
     document.getElementById("rec-results").classList.add("is-stale");
+    renderAlgoHeader();
   }
 }
 
@@ -366,6 +363,7 @@ function buildRecAiCard(ai) {
     input.max = String(limit);
     input.step = ai.measure === "B" ? "1" : "any";
     input.inputMode = "decimal";
+    input.placeholder = `예: ${limit === 100 ? 70 : Math.round(limit * 0.7)}`;
     input.value = q[side];
     const error = el("span", "field-error");
     error.id = `${input.id}-error`;
@@ -430,6 +428,19 @@ function buildRecAiCard(ai) {
 function renderRecAi() {
   const box = document.getElementById("rec-ai-list");
   box.replaceChildren(...data.ai.map(buildRecAiCard));
+}
+
+function fillDemo() {
+  if (!window.confirm("main.c의 예시 남은 양(DEMO_QUOTA)으로 채울까요? 지금 넣은 값, 재설정 시각, '이 AI 안 씀' 체크가 바뀝니다.")) return;
+  for (const ai of data.ai) {
+    const q = rec.quota.get(ai.id);
+    q.off = false;
+    q.sr = "";
+    q.lr = "";
+    for (const side of sides(ai)) q[side] = String(side === "s" ? ai.demoS : ai.demoL);
+  }
+  renderRecAi();
+  markRecStale();
 }
 
 function fillMax() {
@@ -707,6 +718,7 @@ async function runRec() {
     rec.last = r;
     rec.lastInput = input;
     rec.stale = false;
+    rec.runId++;
     setRecMessage("");
     renderRecResult();
     document.getElementById("step-result").scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
@@ -782,18 +794,19 @@ function renderRecResult() {
 
 function renderRecBars(r, input) {
   const box = document.getElementById("rec-bars");
+  const shown = r.quota.filter((q) => aiById(q.id) && !input.off.has(q.id));
+  const ordered = [...shown.filter((q) => q.used), ...shown.filter((q) => !q.used)];
   const rows = [];
-  for (const q of r.quota) {
+  for (const q of ordered) {
     const ai = aiById(q.id);
-    if (!ai || input.off.has(q.id)) continue;
     for (const side of sides(ai)) {
       const limit = side === "s" ? q.sLimit : q.lLimit;
       const before = side === "s" ? q.sBeforeNum : q.lBeforeNum;
       const after = side === "s" ? q.sAfterNum : q.lAfterNum;
       const beforeText = side === "s" ? q.sBefore : q.lBefore;
       const afterText = side === "s" ? q.sAfter : q.lAfter;
-      const line = el("div", `rec-bar-row${after !== before ? " is-used" : ""}`);
-      line.append(el("span", "rec-bar-name", `${aiName(q.id)} · ${sideName(ai, side)}`));
+      const line = el("div", `rec-bar-row${q.used ? " is-used" : " is-idle"}`);
+      line.append(el("span", "rec-bar-name", `${aiName(q.id)} · ${sideName(ai, side)}${q.used ? "" : " (이번엔 안 씀)"}`));
       const bar = el("div", "rec-bar");
       bar.setAttribute("role", "img");
       bar.setAttribute("aria-label", `${aiName(q.id)} ${sideName(ai, side)}: ${beforeText}에서 ${afterText}로, 한도 ${limit} ${ai.unit}`);
@@ -810,11 +823,62 @@ function renderRecBars(r, input) {
   box.replaceChildren(...rows);
 }
 
-async function showWhy(taskId) {
+function compareOf(r) {
+  return {
+    now: r.now,
+    total: r.total,
+    assigned: r.assignedTasks,
+    unassigned: r.unassignedTasks,
+    aiUsed: r.aiUsed,
+    ais: r.quota.filter((q) => q.used).map((q) => aiName(q.id))
+  };
+}
+
+function showRecInAlgo() {
   algo.input = { label: "rec", now: rec.lastInput.now, quota: rec.lastInput.quota, tasks: rec.lastInput.tasks };
-  const ok = await runAlgo();
+  algo.last = rec.last;
+  algo.recRun = rec.runId;
+  algo.compare.rec = compareOf(rec.last);
+  renderAlgoRun();
+  renderAlgoHeader();
+  setBusy(0);
+}
+
+function renderAlgoHeader() {
+  const line = document.getElementById("algo-input-line");
+  const banner = document.getElementById("algo-banner");
+  const input = algo.input;
+  if (!input || !algo.last) {
+    line.textContent = "불러오는 중입니다";
+    banner.hidden = true;
+    return;
+  }
+  if (input.label === "rec") line.textContent = `보는 입력: 추천 받기 (기준 시각 ${algo.last.now}, 과제 ${input.tasks.length}개)`;
+  else line.textContent = `보는 입력: ${input.label === "demo" ? "시연 시나리오" : "최대치 비교"} (기준 시각 ${algo.last.now}, ${input.label === "demo" ? "데모 값" : "전부 최대치"}, 예시 작업 ${input.tasks.length}개)`;
+  let message = "";
+  if (input.label === "rec" && rec.stale) message = "추천 받기 입력이 바뀌었어요. 추천 받기를 다시 누르면 여기도 갱신돼요";
+  else if (!rec.last && input.label === "demo") message = "아직 추천을 받지 않아 시연 시나리오를 보여주고 있어요";
+  banner.textContent = message;
+  banner.hidden = !message;
+}
+
+async function openAlgo() {
+  if (!ready) return;
+  if (rec.last && algo.recRun !== rec.runId) showRecInAlgo();
+  else if (!algo.last) {
+    algo.input = scenarioInput("demo");
+    await runAlgo();
+  }
+  renderAlgoHeader();
+  if (algo.opened) return;
+  algo.opened = true;
+  await runBasic("example");
+  await runVerify("all", true);
+}
+
+function showWhy(taskId) {
+  showRecInAlgo();
   showPage(document.getElementById("tab-algo"), false);
-  if (!ok) return;
   const rows = [...document.querySelectorAll(`#order-card tr.step-row[data-task="${taskId}"]`)];
   for (const tr of rows) tr.querySelector(".row-toggle").click();
   const target = rows[0] || document.querySelector(`#unassigned-card tr[data-task="${taskId}"]`) || document.getElementById("unassigned-card");
@@ -823,7 +887,6 @@ async function showWhy(taskId) {
 }
 
 function scenarioInput(label) {
-  if (label === "rec") return { label, now: rec.lastInput.now, quota: rec.lastInput.quota, tasks: rec.lastInput.tasks };
   const quota = data.ai.map((ai) => ({
     id: ai.id,
     s: ai.sLimit >= 0 ? (label === "demo" ? ai.demoS : ai.sLimit) : null,
@@ -840,6 +903,7 @@ async function runAlgo() {
   const stateEl = document.getElementById("algo-state");
   setBusy(1);
   stateEl.textContent = `실행 중: ${SCENARIO_NAMES[input.label]}...`;
+  document.getElementById("algo-input-line").textContent = `불러오는 중: ${SCENARIO_NAMES[input.label]}`;
   try {
     const r = await engineCall("web_run", input.now, JSON.stringify(input.quota), JSON.stringify(taskPayload(input.tasks)));
     if (!r.ok) {
@@ -848,16 +912,10 @@ async function runAlgo() {
       return;
     }
     algo.last = r;
-    algo.compare[input.label] = {
-      now: r.now,
-      total: r.total,
-      assigned: r.assignedTasks,
-      unassigned: r.unassignedTasks,
-      aiUsed: r.aiUsed,
-      ais: r.quota.filter((q) => q.used).map((q) => aiName(q.id))
-    };
-    stateEl.textContent = `지금 보는 입력: ${SCENARIO_NAMES[input.label]} · 기준 시각 ${r.now} · 작업 ${input.tasks.length}개 · 총가치 ${r.total}`;
+    algo.compare[input.label] = compareOf(r);
+    stateEl.textContent = `${SCENARIO_NAMES[input.label]}으로 바꿨습니다 · 총가치 ${r.total}`;
     renderAlgoRun();
+    renderAlgoHeader();
     ok = true;
   } catch (err) {
     stateEl.textContent = `엔진 오류: ${err.message}`;
@@ -874,7 +932,7 @@ function renderCompare() {
     box.hidden = true;
     return;
   }
-  box.replaceChildren(el("p", "table-note", "시연 버튼으로 실행한 결과 비교"),
+  box.replaceChildren(el("p", "table-note", "지금까지 본 입력의 결과 비교"),
     simpleTable("시나리오 비교", ["시나리오", "기준 시각", "총가치", "배분 작업 수", "미처리 작업 수", "사용 AI 수", "사용 AI"],
       keys.map((key) => {
         const c = algo.compare[key];
@@ -899,6 +957,7 @@ function renderAlgoRun() {
   if (!r.order.length) showEmpty(orderParts, "배분된 작업 없음");
   else {
     const rows = [];
+    const seen = new Set();
     r.order.forEach((o, i) => {
       const detailId = `step-${o.no}`;
       const toggle = el("button", "row-toggle");
@@ -907,7 +966,11 @@ function renderAlgoRun() {
       toggle.setAttribute("aria-controls", detailId);
       toggle.setAttribute("aria-label", `${o.no}번째 선택 설명 펼치기`);
       toggle.append(el("span", "row-toggle-mark", "▸"), document.createTextNode(String(o.no)));
-      const tr = row([toggle, `${o.id} ${o.name}`, urgentFlag(o.urgent), o.ratio, o.eff, aiLabel(o.ai), o.units], o.urgent);
+      const again = seen.has(o.id);
+      seen.add(o.id);
+      const ratio = Number(o.ratio);
+      const eff = Number(o.eff);
+      const tr = row([toggle, `${o.id} ${o.name}${again ? " (이어서)" : ""}`, o.urgent ? el("span", "flag", "마감 임박") : "", `${(ratio * 100).toFixed(1)}%`, Number.isFinite(eff) ? eff.toFixed(1) : o.eff, aiLabel(o.ai), o.units], o.urgent);
       tr.classList.add("step-row");
       tr.dataset.task = o.id;
       const detail = el("tr", "step-detail");
@@ -1017,8 +1080,8 @@ function renderRandom(d) {
     ["최소 달성률 (마감 무시)", d.minIgnore]
   ]);
   metrics.empty.hidden = true;
-  fillTable(cardParts(document.getElementById("verify-card")), d.rows, (r) =>
-    row([String(r.no), r.greedy, r.ignore, r.best, rateCell(r.rate), rateCell(r.rateIgnore), r.cause], r.below));
+  filteredTable("verify-card", d.rows, (r) => r.below, "100% 미만", "100% 미만만 보기", (r) =>
+    row([String(r.no), r.greedy, r.ignore, r.best, rateCell(r.rate), rateCell(r.rateIgnore), r.cause]));
   const failText = document.getElementById("fail-text");
   const failParts = cardParts(document.getElementById("fail-card"));
   if (d.failNo > 0 && d.failDetail) {
@@ -1029,6 +1092,29 @@ function renderRandom(d) {
     failText.hidden = true;
     showEmpty(failParts, "그리디가 100%에 못 미친 테스트가 없습니다");
   }
+}
+
+function filteredTable(cardId, rows, pick, label, backLabel, buildRow) {
+  const card = document.getElementById(cardId);
+  const parts = cardParts(card);
+  const bar = card.querySelector(".filter-bar");
+  const note = bar.querySelector(".toolbar-note");
+  const toggle = bar.querySelector("button");
+  const picked = rows.filter(pick);
+  const short = picked.length ? picked : rows.slice(0, 10);
+  let all = false;
+  const draw = () => {
+    fillTable(parts, all ? rows : short, buildRow);
+    note.textContent = `${label} ${picked.length}개 / 전체 ${rows.length}개${!all && !picked.length ? " · 앞 10줄 표시" : ""}`;
+    toggle.textContent = all ? (picked.length ? backLabel : "앞 10줄만 보기") : "전체 보기";
+    toggle.setAttribute("aria-pressed", String(all));
+  };
+  toggle.onclick = () => {
+    all = !all;
+    draw();
+  };
+  bar.hidden = false;
+  draw();
 }
 
 function renderTie(rows) {
@@ -1053,7 +1139,8 @@ function renderDp(d) {
     ["DP와 같은 개수", `${d.equal} / ${d.tests}`]
   ]);
   document.getElementById("dp-formula").hidden = false;
-  fillTable(parts, d.rows, (r) => row([String(r.no), String(r.n), String(r.W), r.frac, r.dp, r.intGreedy, rateCell(r.rate), r.ok ? "O" : el("span", "flag", "X")], !r.ok || isBelow(r.rate)));
+  filteredTable("dp-card", d.rows, (r) => !r.ok, "순서 위반", "위반만 보기", (r) =>
+    row([String(r.no), String(r.n), String(r.W), r.frac, r.dp, r.intGreedy, rateCell(r.rate), r.ok ? "O" : el("span", "rate-low", "X")]));
 
   const card = document.getElementById("dp-example-card");
   const box = document.getElementById("dp-example");
@@ -1087,7 +1174,7 @@ function renderTime(rows) {
     row([String(r.n), r.greedy, r.dp, r.timeout ? el("span", "flag", r.brute) : r.brute, rateCell(r.rate)], r.timeout));
 }
 
-async function runVerify(part) {
+async function runVerify(part, auto) {
   const parts = part === "all" ? ["random", "tie", "counter", "dp"] : [part];
   const stateEl = document.getElementById("verify-state");
   const logs = [];
@@ -1106,8 +1193,8 @@ async function runVerify(part) {
       else if (p === "dp") renderDp(r.dp);
       else if (p === "time") renderTime(r.time);
     }
-    stateEl.textContent = `완료: ${parts.map((p) => VERIFY_NAMES[p]).join(", ")} (${((performance.now() - started) / 1000).toFixed(1)}초)`;
-    const target = document.getElementById(VERIFY_CARDS[part]);
+    stateEl.textContent = `${auto ? "자동 실행 완료" : "완료"}: ${parts.map((p) => VERIFY_NAMES[p]).join(", ")} (${((performance.now() - started) / 1000).toFixed(1)}초)`;
+    const target = auto ? null : document.getElementById(VERIFY_CARDS[part]);
     if (target) target.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
   } catch (err) {
     stateEl.textContent = `오류: ${err.message}`;
@@ -1152,6 +1239,7 @@ async function runBasic(arg) {
     note.textContent = arg === "example"
       ? "예제: 자원 10, A(단위 3, 가치 6, 소모 2), B(단위 4, 가치 4, 소모 2), C(단위 2, 가치 3, 소모 3)"
       : `${SCENARIO_NAMES[algo.input.label]} 입력(기준 시각 ${algo.last.now})의 잔여량과 작업 기준. 효율 = 중요도 / 단위당 소모`;
+    if (arg === "example") note.textContent += ". AI 버튼을 누르면 위에서 보고 있는 입력으로 계산합니다";
     fillMetrics(parts.metrics, [["AI", arg === "example" ? r.ai : aiLabel(r.ai)], ["자원", r.side], ["총가치", r.total], ["사용 자원", r.used]]);
     if (!r.order.length) showEmpty(parts, "대상 작업 없음");
     else fillTable(parts, r.order, (o) => row([String(o.rank), `${o.id} ${o.name}`, String(o.units), o.value, o.cost, o.eff, o.amount, o.gain, o.rest, o.note], o.note !== "전부"));
@@ -1169,7 +1257,7 @@ async function runBasic(arg) {
   }
 }
 
-const tabList = document.querySelector(".page-tabs");
+const tabList = document.querySelector(".tabs");
 const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
 
 function showPage(selected, focus) {
@@ -1182,6 +1270,7 @@ function showPage(selected, focus) {
   for (const node of document.querySelectorAll(".is-target")) node.classList.remove("is-target");
   if (focus !== false) selected.focus();
   window.scrollTo(0, 0);
+  if (selected.id === "tab-algo") openAlgo();
 }
 
 tabList.addEventListener("click", (event) => {
@@ -1194,7 +1283,9 @@ tabList.addEventListener("keydown", (event) => {
   if (current < 0) return;
   let next;
   switch (event.key) {
+    case "ArrowDown":
     case "ArrowRight": next = (current + 1) % tabs.length; break;
+    case "ArrowUp":
     case "ArrowLeft": next = (current - 1 + tabs.length) % tabs.length; break;
     case "Home": next = 0; break;
     case "End": next = tabs.length - 1; break;
@@ -1246,6 +1337,7 @@ async function start() {
   ready = true;
   setBusy(0);
   setStatus(`엔진 준비 완료 · AI ${data.ai.length}개 · 과제 유형 ${data.types.length}개`);
+  if (!document.getElementById("page-algo").hidden) openAlgo();
 }
 
 recBase.addEventListener("input", () => {
@@ -1257,15 +1349,20 @@ document.getElementById("task-deadline").addEventListener("input", (event) => {
   event.target.dataset.touched = "1";
 });
 document.getElementById("fill-max").addEventListener("click", fillMax);
+document.getElementById("fill-demo").addEventListener("click", fillDemo);
 document.getElementById("load-example").addEventListener("click", loadExample);
 document.getElementById("task-form").addEventListener("submit", submitTask);
 document.getElementById("rec-run").addEventListener("click", runRec);
-for (const label of ["demo", "max", "rec"]) {
+for (const label of ["demo", "max"]) {
   document.getElementById(`scenario-${label}`).addEventListener("click", () => {
     algo.input = scenarioInput(label);
     runAlgo();
   });
 }
+document.getElementById("scenario-rec").addEventListener("click", () => {
+  showRecInAlgo();
+  document.getElementById("algo-state").textContent = `추천 받기 입력으로 돌아왔습니다 · 총가치 ${rec.last.total}`;
+});
 document.getElementById("verify-control-card").addEventListener("click", (event) => {
   const button = event.target.closest("[data-verify]");
   if (button && !button.disabled) runVerify(button.dataset.verify);
