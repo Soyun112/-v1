@@ -732,3 +732,4 @@ pre, code, .explain-text { font-family: var(--mono); }
 .rec-bar-row.is-idle { opacity: .45; }
 .filter-bar .choice-button { margin-left: auto; }
 .row-button { white-space: nowrap; }
+:root { --mono: "Nanum Gothic Coding", "D2Coding", "NanumGothicCoding", "IBM Plex Mono", Consolas, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", monospace; }
