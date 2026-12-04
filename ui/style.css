@@ -1,3 +1,4 @@
+/* 색·글꼴 변수 (pine 초록, apricot 주황, sage 연두) */
 :root {
   color-scheme: light;
   font-family: "DM Sans", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -21,6 +22,7 @@ code { font-family: var(--mono); }
 [hidden] { display: none !important; }
 :focus-visible { outline: 3px solid #b15c2d; outline-offset: 3px; }
 .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
+/* 아이콘 공통 */
 .icon {
   display: inline-block;
   width: 1.22rem;
@@ -394,7 +396,9 @@ td { padding: .85rem 1.05rem; border-bottom: 1px solid #e3e7dc; }
 .quota-line + meter { margin-bottom: .4rem; }
 .card > .metrics { border-bottom: 1px solid var(--rule); }
 .metrics dd.is-alert { color: #b0532b; }
+/* 주황 배경 = 마감 임박 전용 (처리 순서 행) */
 tr.is-flagged td { background: #fdf1e5; }
+/* 주황 배지 = 마감 임박 */
 .flag { display: inline-block; padding: .04rem .45rem; border-radius: 4px; background: var(--apricot); color: #4b2a12; font-size: .8rem; font-weight: 650; }
 .flag-quiet { color: var(--muted); font-size: .85rem; }
 .file-missing { color: #b0532b; font-weight: 650; }
@@ -481,6 +485,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .run-controls .file-button { margin-left: 0; margin-top: 1.6rem; }
 .run-button { min-height: 3rem; padding: .75rem 1.55rem; font-size: 1.02rem; }
 .file-button:disabled { opacity: .55; cursor: not-allowed; }
+/* 입력칸 공통, aria-invalid면 오류 표시 */
 .field { display: grid; align-content: start; gap: .3rem; min-width: 0; }
 .field > label, .field-label { color: var(--muted); font-size: .85rem; font-weight: 600; }
 .field input {
@@ -500,6 +505,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .field-wide { grid-column: 1 / -1; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .85rem 1.25rem; border-bottom: 1px solid #e2e6dc; }
 .toolbar-note { color: var(--muted); font-size: .85rem; }
+/* 선택 버튼, aria-pressed = 선택됨 */
 .choice-button {
   display: inline-flex;
   align-items: center;
@@ -529,6 +535,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .quota-input-row { display: flex; align-items: center; gap: .5rem; }
 .quota-input-row input { flex: 1; }
 .table-note { padding: .7rem 1.25rem; border-top: 1px solid #e3e7dc; color: var(--muted); font-size: .85rem; }
+/* 엔진 설명 글·콘솔 출력 (pre, 고정폭) */
 .explain-text { margin: 0; padding: 1.05rem 1.25rem; overflow-x: auto; font-family: var(--mono); font-size: .82rem; line-height: 1.6; white-space: pre; }
 .run-state { padding: .8rem 1.25rem; color: var(--muted); font-size: .9rem; }
 .dp-table th, .dp-table td { padding: .4rem .55rem; font-family: var(--mono); font-size: .82rem; text-align: right; }
@@ -537,6 +544,7 @@ tr.is-flagged td { background: #fdf1e5; }
   .run-controls .file-button { margin-top: 0; }
 }
 .scenario-buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1.6rem; }
+/* 알고리즘 카드 접기 */
 .algo-card > summary { cursor: pointer; list-style: none; }
 .algo-card > summary::-webkit-details-marker { display: none; }
 .algo-card > summary h3::after { content: "▾"; color: var(--muted); font-size: .9rem; }
@@ -545,6 +553,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .algo-code { border-bottom: 1px solid #e2e6dc; }
 .algo-formulas dd code { display: block; font-size: .92rem; overflow-wrap: anywhere; }
 .algo-formulas dd span { display: block; margin-top: .3rem; color: var(--muted); font-size: .85rem; font-weight: 500; }
+/* 처리 순서 행 펼침 설명 */
 .step-row { cursor: pointer; }
 .step-row:hover td { background: #f5f6ee; }
 .row-toggle {
@@ -565,6 +574,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .row-toggle[aria-expanded="true"] .row-toggle-mark { transform: rotate(90deg); }
 .step-detail td { padding: 0; background: #fafbf4; }
 .step-detail .explain-text { border-left: 3px solid #8faa73; }
+/* 선택된 유형·중요도는 진한 바탕 */
 .type-choice[aria-pressed="true"], .value-choice[aria-pressed="true"] { background: var(--pine); border-color: var(--pine); color: #fffef6; }
 .type-choice[aria-pressed="true"] small { color: #cadacf; }
 .type-choice[aria-pressed="true"] strong::before, .value-choice[aria-pressed="true"]::before { content: "✓ "; color: var(--apricot); }
@@ -572,6 +582,7 @@ tr.is-flagged td { background: #fdf1e5; }
   .scenario-buttons { margin-top: 0; }
 }
 
+/* 상단바 (지금 화면에서는 쓰지 않음, 페이지 전환은 사이드바) */
 .topbar {
   position: sticky;
   top: 0;
@@ -606,12 +617,15 @@ tr.is-flagged td { background: #fdf1e5; }
 .page-tabs button[aria-selected="true"] { background: var(--sage); color: #213e2c; font-weight: 700; }
 .topbar :focus-visible { outline-color: var(--apricot); }
 .topbar-status { margin-left: auto; color: #cadacf; font-size: .85rem; }
+/* 페이지 공통 카드 간격 */
 .page > * + * { margin-top: 1.15rem; }
 .page > .panel-title { margin-bottom: 0; }
 .section-title { padding-top: 1.4rem; }
+/* 추천 받기 머리 카드: 안내 3줄과 기준 시각 */
 .guide-steps { margin: .9rem 0 0; padding-left: 1.35rem; color: #495c4b; font-size: clamp(.98rem, 1.15vw, 1.08rem); line-height: 1.75; word-break: keep-all; }
 .guide-steps li::marker { color: #c77746; font-weight: 700; }
 .base-field { width: min(100%, 26rem); }
+/* 단계 번호 배지 */
 .step-no {
   display: inline-grid;
   place-items: center;
@@ -623,6 +637,7 @@ tr.is-flagged td { background: #fdf1e5; }
   font-size: .9rem;
 }
 .step-intro { padding: .85rem 1.25rem 0; color: var(--muted); font-size: .9rem; }
+/* 1단계 AI 카드: 안 씀 = 흐리게, 빈칸 = 주황 테두리 강조 */
 .rec-ai-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16.5rem), 1fr)); gap: .8rem; padding: .85rem 1.25rem 1.25rem; }
 .rec-ai-grid > .empty { grid-column: 1 / -1; }
 .rec-ai { display: grid; align-content: start; gap: .55rem; padding: .9rem 1rem; border: 1px solid var(--rule); border-radius: 8px; background: #fff; }
@@ -642,9 +657,11 @@ tr.is-flagged td { background: #fdf1e5; }
 .rec-more > summary { width: fit-content; color: #476b4f; font-weight: 650; cursor: pointer; }
 .rec-more[open] { display: grid; gap: .5rem; }
 .rec-more-info { color: var(--muted); font-size: .8rem; }
+/* 2단계 과제 폼과 목록 */
 .unit-hint { color: #476b4f; font-weight: 650; }
 .form-actions { align-items: center; gap: 1rem; flex-wrap: wrap; }
 #step-tasks .table-scroll, #step-tasks .empty { border-top: 1px solid #e2e6dc; }
+/* 3단계 추천 받기 버튼과 결과, stale이면 결과를 흐리게 */
 .rec-run { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem 1.2rem; padding: 1.15rem 1.25rem; }
 .rec-run .file-button { margin-left: 0; }
 .big-run { min-height: 3.3rem; padding: .8rem 2.2rem; font-size: 1.1rem; }
@@ -654,6 +671,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .stale-banner { margin: 1rem 1.25rem 0; padding: .7rem 1rem; border: 1px solid #e3b48c; border-radius: 7px; background: #fdf1e5; color: #8a3f1c; font-weight: 650; }
 .rec-summary { padding: 1rem 1.25rem 0; color: #344d3d; font-weight: 650; }
 .rec-result-list { display: grid; gap: .7rem; padding: .9rem 1.25rem 1.25rem; }
+/* 결과 카드: 왼쪽 선 초록 = 전부, 살구 = 일부, 적갈색 = 못 맡김 */
 .rec-result { display: grid; gap: .35rem; padding: .9rem 1.05rem; border: 1px solid var(--rule); border-left: 4px solid #8faa73; border-radius: 8px; background: #fff; }
 .rec-result.is-part { border-left-color: var(--apricot); }
 .rec-result.is-none { border-left-color: #b0532b; background: #fdf8f2; }
@@ -662,6 +680,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .rec-no { color: #c77746; }
 .rec-meta { color: var(--muted); font-size: .84rem; }
 .rec-status { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+/* 상태 배지 */
 .badge { display: inline-block; padding: .05rem .5rem; border-radius: 4px; font-size: .8rem; font-weight: 700; }
 .badge-full { background: var(--sage); color: #213e2c; }
 .badge-part { background: #fbe2cc; color: #6b3414; }
@@ -670,6 +689,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .rec-reason { color: #8a3f1c; font-size: .86rem; }
 .link-button { justify-self: start; padding: 0; border: 0; background: none; color: #476b4f; font-size: .85rem; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .link-button:disabled { opacity: .55; cursor: not-allowed; }
+/* 남는 양 막대: 연한 색 = 배분 전, 진한 색 = 배분 후 */
 .sub-title { padding: .4rem 1.25rem 0; font-size: 1rem; }
 .bar-legend { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .7rem; padding: .35rem 1.25rem 0; color: var(--muted); font-size: .82rem; }
 .swatch { display: inline-block; width: .9rem; height: .6rem; border-radius: 2px; }
@@ -681,6 +701,7 @@ tr.is-flagged td { background: #fdf1e5; }
 .rec-bar span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
 .rec-bar-text { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .rec-bar-row:not(.is-used) .rec-bar-text { color: var(--muted); }
+/* 접는 카드 (용어 도움말, 자세히) */
 .help-card > summary, .rec-more > summary { list-style: none; }
 .help-card > summary { cursor: pointer; }
 .help-card > summary::-webkit-details-marker, .rec-more > summary::-webkit-details-marker { display: none; }
@@ -692,10 +713,12 @@ tr.is-flagged td { background: #fdf1e5; }
 .help-list { display: grid; gap: .8rem; padding: 1rem 1.25rem 1.25rem; }
 .help-list dt { font-weight: 700; }
 .help-list dd { margin-top: .15rem; color: #495c4b; font-size: .92rem; word-break: keep-all; }
+/* 알고리즘 카드 용어 대응표 */
 .term-map { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; padding: .9rem 1.25rem; border-top: 1px solid #e2e6dc; font-size: .87rem; }
 .term-map > div { display: flex; gap: .4rem; }
 .term-map dd { color: var(--muted); }
 .algo-formulas dt { font-weight: 650; }
+/* 등급·소모량 표: 추천 = 초록 바탕, 불가 = 회색 */
 .profile-note { border-top: 0; border-bottom: 1px solid #e3e7dc; }
 .profile-table th small, .profile-table .profile-id { display: block; color: var(--muted); font-size: .76rem; font-weight: 500; }
 .profile-table tbody th { background: #f7f8f1; white-space: nowrap; }
@@ -705,7 +728,9 @@ tr.is-flagged td { background: #fdf1e5; }
 .profile-cell.grade-2 strong { color: #2e5a3a; }
 .profile-cell.grade-1 strong { color: #6b5a2a; }
 .profile-cell.grade-0 { color: var(--muted); background: #f6f6f1; }
+/* 검증 안내 */
 .verify-intro { padding: .75rem 1rem; border: 1px solid #d9dfd2; border-radius: 8px; background: #f5f6ee; color: #495c4b; font-size: .92rem; }
+/* 왜 이렇게 나왔는지 보기로 이동한 행 표시 */
 tr.is-target td, .is-target { box-shadow: inset 4px 0 0 var(--apricot); }
 .step-row.is-target td { background: #fdf1e5; }
 @media (max-width: 54rem) {
@@ -717,29 +742,41 @@ tr.is-target td, .is-target { box-shadow: inset 4px 0 0 var(--apricot); }
   .page-tabs button { padding: .45rem .7rem; font-size: .9rem; }
   .big-run { width: 100%; justify-content: center; }
 }
+/* 이동한 카드가 화면 위에 붙지 않게 (아래 1rem 규칙이 덮어씀) */
 .page .card, .page tr, .page h2 { scroll-margin-top: 5.5rem; }
 @media (max-width: 54rem) {
   .topbar { position: static; }
 }
+/* 한글 고정폭 글꼴 목록 (아래 규칙이 순서를 덮어씀) */
 :root { --mono: "D2Coding", "Nanum Gothic Coding", "NanumGothicCoding", "IBM Plex Mono", Consolas, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", monospace; }
 pre, code, .explain-text { font-family: var(--mono); }
 .page .card, .page tr, .page h2 { scroll-margin-top: 1rem; }
 .local-mode span { line-height: 1.45; }
 .head-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+/* 알고리즘 보기의 보는 입력 한 줄 */
 .algo-input-line { padding: .7rem 1rem; border: 1px solid #c3cdb9; border-radius: 8px; background: #eaf0dd; color: #213e30; font-weight: 650; }
 .page > .stale-banner { margin: 0; }
+/* 100% 미만 달성률·위반은 빨간 글자 (주황은 쓰지 않음) */
 .rate-low { color: #b42318; font-weight: 750; }
+/* 이번에 안 쓴 AI 막대는 흐리게 */
 .rec-bar-row.is-idle { opacity: .45; }
+/* 문제 행만 보기 / 전체 보기 토글 */
 .filter-bar .choice-button { margin-left: auto; }
 .row-button { white-space: nowrap; }
+/* pre/code 첫 글꼴: 한글 1자 = 영문 2자 폭이라 엔진 출력의 열이 맞음 */
 :root { --mono: "Nanum Gothic Coding", "D2Coding", "NanumGothicCoding", "IBM Plex Mono", Consolas, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", monospace; }
+/* ui/fonts의 로컬 글꼴 파일 (네트워크 불필요) */
 @font-face { font-family: "Nanum Gothic Coding"; src: url("fonts/NanumGothicCoding-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Nanum Gothic Coding"; src: url("fonts/NanumGothicCoding-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+/* 미처리 이유·기본 모드 비고·시간 초과는 회색 글자 (주황 배경은 마감 임박 전용) */
 .cell-note { color: var(--muted); font-weight: 650; }
+/* 입력 초기화 줄 */
 .rec-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .9rem; }
+/* file:// 안내 */
 .file-warning { margin: 0 0 1rem; }
 .algo-term-note { color: var(--muted); font-size: .88rem; }
 .page > .algo-term-note { margin-top: .4rem; }
+/* 1366px에서도 가로 스크롤 없게 등급·소모량 표 압축 */
 .profile-table th, .profile-table td { padding: .55rem .45rem; font-size: .8rem; }
 .profile-table th { white-space: normal; }
 .profile-cell { white-space: normal; min-width: 4.6rem; }

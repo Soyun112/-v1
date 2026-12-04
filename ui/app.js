@@ -1,19 +1,27 @@
+// 추천 받기 / 알고리즘 보기 두 페이지의 state와 render를 맡는 스크립트
+// 계산은 하지 않고 worker(worker.js)에서 도는 main.c wasm 엔진의 web_* 함수를 호출함
+// 추천 받기 입력은 localStorage에 저장, 알고리즘 보기는 마지막 추천 결과나 시연 시나리오를 보여 줌
 "use strict";
 
 const DATA_FILES = ["ai.csv", "types.csv", "profiles.csv", "tasks.csv"];
 const REASONS = ["마감 지남", "가능한 AI 없음", "소모량 알 수 없음", "한도 부족"];
+// 엔진의 미배분 이유 → 추천 받기에 보일 쉬운 문구
 const EASY_REASON = {
   "한도 부족": "남은 사용량이 모자람",
   "소모량 알 수 없음": "이 AI로 얼마나 드는지 측정 데이터 없음",
   "가능한 AI 없음": "이 유형을 맡길 AI 없음",
   "마감 지남": "이미 마감 지남"
 };
+// ai.csv 주기 표기 → 화면 표기
 const WINDOW_TEXT = { "4h": "4시간마다", "5h": "5시간마다", "1d": "매일", "1w": "매주", "1mo": "매달" };
+// 시연 시나리오 기준 시각 (main.c DEFAULT_NOW와 같음)
 const DEMO_NOW = "2026-12-01 14:00";
 const MAX_UNITS = 20;
 const NAME_BYTES = 95;
 const SUBJECT_BYTES = 47;
+// 엔진이 받는 과제 최대 개수 (main.c MAX_TASK)
 const MAX_TASKS = 50;
+// 추천 받기 입력을 저장하는 localStorage key
 const STORE_KEY = "quotaLab.rec.v1";
 const MISSING_TEXT = "남은 양을 넣거나 '이 AI 안 씀'을 체크하세요";
 const VERIFY_CARDS = { random: "verify-metrics-card", tie: "tie-card", counter: "counter-card", dp: "dp-card", time: "time-card", all: "verify-metrics-card" };
@@ -21,9 +29,13 @@ const VERIFY_NAMES = { random: "무작위 비교", tie: "동률 고정 테스트
 const SCENARIO_NAMES = { demo: "시연 시나리오 (데모 값)", max: "최대치 비교 (전부 최대치)", rec: "추천 받기 입력" };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
+// web_load로 받은 고정 데이터와 원본 CSV
 const data = { ai: [], types: [], profiles: [], exampleTasks: [], csv: null };
+// 페이지별 마지막 스크롤 위치
 const pageScroll = { "page-rec": 0, "page-algo": 0 };
+// 엔진에 지금 읽혀 있는 '안 씀' AI 목록 (빈 문자열 = 원본 ai.csv)
 let loadedOff = "";
+// 추천 받기 state: 입력, 마지막 결과와 그 입력, 결과 뒤에 입력이 바뀌었는지(stale)
 const rec = {
   runId: 0,
   quota: new Map(),
@@ -33,12 +45,14 @@ const rec = {
   lastInput: null,
   stale: false
 };
+// 알고리즘 보기 state: 보고 있는 입력과 결과, 시나리오 비교, 처음 열었는지
 const algo = { input: null, last: null, compare: {}, recRun: 0, opened: false };
 let ready = false;
 let busy = 0;
 
 const pending = new Map();
 let callSeq = 0;
+// main.c wasm 엔진을 도는 worker, file://에서는 생성이 막혀 null로 둠
 let worker = null;
 try {
   worker = new Worker("./worker.js");
@@ -46,6 +60,7 @@ try {
   worker = null;
 }
 
+// worker 응답을 id로 찾아 호출한 쪽 Promise에 돌려줌
 if (worker) {
   worker.addEventListener("message", (event) => {
     const job = pending.get(event.data.id);
@@ -60,8 +75,10 @@ if (worker) {
   });
 }
 
+// 엔진의 web_* 함수 호출: 함수 이름과 문자열 인자를 worker로 보내고 JSON 결과를 Promise로 받음
 function engineCall(name, ...args) {
   return new Promise((resolve, reject) => {
+    // worker가 없으면(file://) 바로 실패
     if (!worker) {
       reject(new Error("엔진을 시작하지 못했습니다"));
       return;
@@ -72,6 +89,7 @@ function engineCall(name, ...args) {
   });
 }
 
+// CSV 문자열 → header와 record 배열 (따옴표 안 쉼표·줄바꿈 처리)
 function parseCSV(text) {
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows = [];
@@ -94,6 +112,7 @@ function parseCSV(text) {
       }
       continue;
     }
+    // 칸 시작의 따옴표만 quoted 시작으로 봄
     if (c === '"' && field.trim() === "") {
       quoted = true;
       field = "";
@@ -129,6 +148,7 @@ function parseCSV(text) {
   return { header, records };
 }
 
+// DOM 요소 하나 만들기
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -136,6 +156,7 @@ function el(tag, className, text) {
   return node;
 }
 
+// 카드 안의 표·지표·빈 상태 요소 묶음
 function cardParts(card) {
   return {
     table: card.querySelector(".table-scroll"),
@@ -146,18 +167,21 @@ function cardParts(card) {
   };
 }
 
+// 표를 숨기고 빈 상태 문구 표시
 function showEmpty(parts, message) {
   if (parts.table) parts.table.hidden = true;
   parts.empty.hidden = false;
   parts.message.textContent = message;
 }
 
+// 행을 다시 render하고 표 표시
 function fillTable(parts, rows, buildRow) {
   parts.tbody.replaceChildren(...rows.map(buildRow));
   parts.table.hidden = false;
   parts.empty.hidden = true;
 }
 
+// 칸 배열로 tr 하나, flagged면 주황 배경 (마감 임박 행에만 씀)
 function row(cells, flagged) {
   const tr = el("tr", flagged ? "is-flagged" : "");
   for (const cell of cells) {
@@ -169,6 +193,7 @@ function row(cells, flagged) {
   return tr;
 }
 
+// [이름, 값, 경고] 목록으로 지표 칸 render
 function fillMetrics(dl, items) {
   dl.replaceChildren(...items.map(([label, value, alert]) => {
     const div = el("div");
@@ -181,6 +206,7 @@ function fillMetrics(dl, items) {
   dl.hidden = false;
 }
 
+// 머리글과 행으로 표 하나 새로 만들기
 function simpleTable(label, headers, rows) {
   const wrap = el("div", "table-scroll");
   wrap.setAttribute("role", "region");
@@ -203,45 +229,55 @@ function simpleTable(label, headers, rows) {
   return wrap;
 }
 
+// 마감 임박 배지 또는 "아니오"
 function urgentFlag(urgent) {
   return urgent ? el("span", "flag", "마감 임박") : el("span", "flag-quiet", "아니오");
 }
 
+// 100% 미만 달성률만 빨간 글자
 function rateCell(text) {
   const value = parseFloat(text);
   if (Number.isFinite(value) && value < 100) return el("span", "rate-low", text);
   return document.createTextNode(text);
 }
 
+// 두 자리 0 채우기
 function pad(n) {
   return String(n).padStart(2, "0");
 }
 
+// Date → datetime-local 입력값 (YYYY-MM-DDTHH:MM)
 function inputTime(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+// datetime-local 값 → 엔진 시각 형식 (YYYY-MM-DD HH:MM), 형식이 다르면 null
 function engineTime(value) {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? value.replace("T", " ") : null;
 }
 
+// 엔진 시각 문자열 → Date
 function engineDate(text) {
   return new Date(text.replace(" ", "T"));
 }
 
+// UTF-8 바이트 수 (엔진의 과제명·과목 길이 제한이 바이트 기준)
 function byteLength(text) {
   return new TextEncoder().encode(text).length;
 }
 
+// 사이드바 엔진 상태 문구
 function setStatus(text) {
   document.getElementById("engine-status").textContent = text;
 }
 
+// 칸 아래 오류 문구와 aria-invalid 표시
 function setFieldError(control, errorEl, message) {
   control.setAttribute("aria-invalid", message ? "true" : "false");
   errorEl.textContent = message || "";
 }
 
+// 주기 표기 → "5시간마다" 같은 화면 문구, 모르는 형식은 그대로
 function windowText(w) {
   if (WINDOW_TEXT[w]) return WINDOW_TEXT[w];
   const m = /^(\d+)(h|d|w|mo)$/.exec(w || "");
@@ -249,62 +285,76 @@ function windowText(w) {
   return `${m[1]}${{ h: "시간", d: "일", w: "주", mo: "달" }[m[2]]}마다`;
 }
 
+// 주기 표기 → "5시간" 같은 재설정 안내 문구
 function periodText(w) {
   const m = /^(\d+)(h|d|w|mo)$/.exec(w || "");
   return m ? `${m[1]}${{ h: "시간", d: "일", w: "주", mo: "달" }[m[2]]}` : w;
 }
 
+// ai_id → web_load가 준 AI 정보
 function aiById(id) {
   return data.ai.find((a) => a.id === id);
 }
 
+// 서비스+플랜 이름 (추천 받기용)
 function aiName(id) {
   const ai = aiById(id);
   return ai ? `${ai.service} ${ai.plan}`.trim() : id;
 }
 
+// 이름 + (ai_id) (알고리즘 보기용)
 function aiLabel(id) {
   return `${aiName(id)} (${id})`;
 }
 
+// "짧은 한도 (5시간마다)" 형식, s = 세션(짧은), l = 주간(긴)
 function sideName(ai, side) {
   return `${side === "s" ? "짧은 한도" : "긴 한도"} (${windowText(side === "s" ? ai.sWindow : ai.lWindow)})`;
 }
 
+// 유형 코드 → 이름·1단위 기준
 function typeInfo(code) {
   return data.types.find((t) => t.code === code) || { code, name: code, unit: "" };
 }
 
+// 한도가 있는 쪽만 (한도 -1 = 없음)
 function sides(ai) {
   return ["s", "l"].filter((side) => (side === "s" ? ai.sLimit : ai.lLimit) >= 0);
 }
 
+// 한쪽 한도값
 function limitOf(ai, side) {
   return side === "s" ? ai.sLimit : ai.lLimit;
 }
 
+// 엔진 실행 중이면 data-engine 버튼을 모두 잠금
 function setBusy(delta) {
   busy += delta;
   for (const button of document.querySelectorAll("[data-engine]")) {
+    // 기본 모드 AI 버튼은 알고리즘 보기 결과가 있어야 누를 수 있음
     const needsRun = button.dataset.basic && button.dataset.basic !== "example" && !algo.last;
     button.disabled = busy > 0 || !ready || !!needsRun;
   }
+  // 추천 받기를 한 번 해야 "추천 받기 입력으로 돌아가기" 가능
   document.getElementById("scenario-rec").disabled = busy > 0 || !ready || !rec.lastInput;
 }
 
 const recBase = document.getElementById("rec-base");
 const recBaseError = document.getElementById("rec-base-error");
 
+// 추천 받기 기준 시각 (엔진 형식)
 function recBaseTime() {
   return engineTime(recBase.value);
 }
 
+// 기준 시각 빈칸 검사
 function checkRecBase() {
   const ok = !!recBaseTime();
   setFieldError(recBase, recBaseError, ok ? "" : "기준 시각을 날짜와 시각까지 입력하세요.");
   return ok;
 }
 
+// 추천 받기 입력(기준 시각, 남은 양, 안 씀, 과제)을 localStorage에 저장, 저장 실패는 무시
 function saveRec() {
   try {
     const quota = {};
@@ -315,6 +365,7 @@ function saveRec() {
   }
 }
 
+// localStorage에서 추천 받기 입력 복원, 깨진 값과 모르는 AI·유형은 버림
 function loadRec() {
   let saved = null;
   try {
@@ -323,6 +374,7 @@ function loadRec() {
     saved = null;
   }
   if (!saved || typeof saved !== "object") return;
+  // 형식이 맞는 기준 시각만 복원
   if (typeof saved.base === "string" && engineTime(saved.base)) recBase.value = saved.base;
   if (saved.quota && typeof saved.quota === "object") {
     for (const ai of data.ai) {
@@ -331,6 +383,7 @@ function loadRec() {
       rec.quota.set(ai.id, { s: String(q.s ?? ""), l: String(q.l ?? ""), sr: String(q.sr ?? ""), lr: String(q.lr ?? ""), off: !!q.off });
     }
   }
+  // 지금 유형 목록에 있는 과제만, 최대 50개
   if (Array.isArray(saved.tasks)) {
     rec.tasks = saved.tasks
       .filter((t) => t && typeof t.id === "string" && typeof t.name === "string" && data.types.some((x) => x.code === t.type))
@@ -339,6 +392,7 @@ function loadRec() {
   }
 }
 
+// 입력 초기화: 확인 후 localStorage와 화면의 입력·결과를 모두 비움
 function resetInputs() {
   if (!window.confirm("입력한 남은 양, '이 AI 안 씀' 체크, 과제, 기준 시각을 모두 지울까요?")) return;
   try {
@@ -351,6 +405,7 @@ function resetInputs() {
   rec.last = null;
   rec.lastInput = null;
   rec.stale = false;
+  // 알고리즘 보기가 지운 추천 결과를 보고 있었으면 다음에 시연 시나리오로
   if (algo.input && algo.input.label === "rec") {
     algo.input = null;
     algo.last = null;
@@ -367,6 +422,7 @@ function resetInputs() {
   setBusy(0);
 }
 
+// 입력이 바뀔 때마다 호출: localStorage 저장, 결과가 있으면 흐리게(stale)
 function markRecStale() {
   saveRec();
   if (rec.last && !rec.stale) {
@@ -377,8 +433,10 @@ function markRecStale() {
   }
 }
 
+// 남은 양 범위 검사: 0~한도, 회(B형)는 정수
 function checkLeft(ai, side, value) {
   const limit = limitOf(ai, side);
+  // 빈칸은 여기서 통과, checkRecQuota가 카드 단위로 따로 잡음
   if (String(value).trim() === "") return "";
   const v = Number(value);
   if (!Number.isFinite(v)) return "숫자를 입력하세요.";
@@ -387,6 +445,7 @@ function checkLeft(ai, side, value) {
   return "";
 }
 
+// 재설정 시각 검사: 비우면 자동(기준 시각 + 주기), 기준 시각보다 뒤
 function checkReset(value) {
   if (!value) return "";
   const t = engineTime(value);
@@ -396,23 +455,27 @@ function checkReset(value) {
   return "";
 }
 
+// 빈칸인 한도 쪽, 안 씀이면 없음
 function missingSides(ai) {
   const q = rec.quota.get(ai.id);
   if (q.off) return [];
   return sides(ai).filter((side) => String(q[side]).trim() === "");
 }
 
+// 빈칸 카드 강조와 안내 문구
 function setCardMissing(ai, on) {
   const card = document.querySelector(`.rec-ai[data-ai="${ai.id}"]`);
   card.classList.toggle("is-missing", on);
   card.querySelector(".rec-ai-msg").textContent = on ? MISSING_TEXT : "";
 }
 
+// 빈칸을 다 채우면 강조 해제
 function refreshMissing(ai) {
   const card = document.querySelector(`.rec-ai[data-ai="${ai.id}"]`);
   if (card.classList.contains("is-missing") && !missingSides(ai).length) setCardMissing(ai, false);
 }
 
+// 1단계 AI 카드 하나 render: 남은 양 칸, 자세히(재설정 시각), 이 AI 안 씀 체크
 function buildRecAiCard(ai) {
   const q = rec.quota.get(ai.id);
   const card = el("article", "rec-ai");
@@ -441,6 +504,7 @@ function buildRecAiCard(ai) {
     input.max = String(limit);
     input.step = ai.measure === "B" ? "1" : "any";
     input.inputMode = "decimal";
+    // 예시 값: 한도 100이면 70, 아니면 한도의 70%
     input.placeholder = `예: ${limit === 100 ? 70 : Math.round(limit * 0.7)}`;
     input.value = q[side];
     const error = el("span", "field-error");
@@ -489,6 +553,7 @@ function buildRecAiCard(ai) {
   card.append(el("p", "rec-ai-msg"));
 
   off.checked = q.off;
+  // 안 씀이면 카드를 흐리게 하고 칸을 잠금
   const applyOff = () => {
     card.classList.toggle("is-off", q.off);
     for (const input of inputs) input.disabled = q.off;
@@ -503,11 +568,13 @@ function buildRecAiCard(ai) {
   return card;
 }
 
+// AI 카드 전체 다시 render
 function renderRecAi() {
   const box = document.getElementById("rec-ai-list");
   box.replaceChildren(...data.ai.map(buildRecAiCard));
 }
 
+// 예시 남은 양: main.c DEMO_QUOTA 값(web_load의 demoS/demoL)으로 채우고 재설정·안 씀은 비움
 function fillDemo() {
   if (!window.confirm("main.c의 예시 남은 양(DEMO_QUOTA)으로 채울까요? 지금 넣은 값, 재설정 시각, '이 AI 안 씀' 체크가 바뀝니다.")) return;
   for (const ai of data.ai) {
@@ -521,6 +588,7 @@ function fillDemo() {
   markRecStale();
 }
 
+// 모든 한도를 최대치로 채움
 function fillMax() {
   if (!window.confirm("모든 AI의 남은 양을 한도까지 가득 찬 상태로 채울까요? 지금 넣은 값과 '이 AI 안 씀' 체크가 바뀝니다.")) return;
   for (const ai of data.ai) {
@@ -532,6 +600,7 @@ function fillMax() {
   markRecStale();
 }
 
+// 비어 있는 가장 작은 T번호
 function nextTaskId() {
   for (let k = 1; k < 1000; k++) {
     const id = `T${pad(k)}`;
@@ -540,6 +609,7 @@ function nextTaskId() {
   return `T${Date.now()}`;
 }
 
+// 2단계 과제 목록 render, 삭제는 확인 후
 function renderRecTasks() {
   const body = document.getElementById("rec-task-body");
   const table = body.closest(".table-scroll");
@@ -567,6 +637,7 @@ function renderRecTasks() {
   empty.hidden = true;
 }
 
+// tasks.csv 예시 과제 그대로 (시연 시나리오용, 원래 마감)
 function exampleTasksAsIs() {
   return data.exampleTasks.map((r) => ({
     id: r.task_id,
@@ -579,6 +650,8 @@ function exampleTasksAsIs() {
   }));
 }
 
+// 예시 과제의 마감을 기준 시각 기준으로 다시 계산
+// 가장 이른 마감 = 기준 시각 + 1일, 나머지는 tasks.csv의 마감 간격 유지
 function exampleTasksFrom(base) {
   const tasks = exampleTasksAsIs();
   const first = Math.min(...tasks.map((t) => engineDate(t.deadline).getTime()));
@@ -590,12 +663,14 @@ function exampleTasksFrom(base) {
   });
 }
 
+// 예시 과제 넣기, 기존 과제가 있으면 확인 후 교체
 function loadExample() {
   if (!checkRecBase()) {
     recBase.focus();
     return;
   }
   if (rec.tasks.length && !window.confirm(`지금 과제 ${rec.tasks.length}개를 지우고 예시 과제로 바꿀까요?`)) return;
+  // 과제 50개 제한
   if (data.exampleTasks.length > MAX_TASKS) {
     document.getElementById("tasks-note").textContent = `과제는 최대 ${MAX_TASKS}개입니다.`;
     return;
@@ -606,11 +681,13 @@ function loadExample() {
   markRecStale();
 }
 
+// 선택한 유형의 1단위 기준 표시
 function setUnitHint() {
   const hint = document.getElementById("task-units-hint");
   hint.textContent = rec.form.type ? `1단위 = ${typeInfo(rec.form.type).unit}` : "유형을 고르면 1단위 기준이 보입니다";
 }
 
+// 유형 버튼 (기본 선택 없음)
 function renderTypeChoices() {
   const box = document.getElementById("task-type");
   box.replaceChildren(...data.types.map((t) => {
@@ -629,6 +706,7 @@ function renderTypeChoices() {
   }));
 }
 
+// 중요도 버튼 1~5 (기본 3)
 function renderValueChoices() {
   const box = document.getElementById("task-value");
   box.replaceChildren(...[1, 2, 3, 4, 5].map((v) => {
@@ -644,6 +722,7 @@ function renderValueChoices() {
   }));
 }
 
+// 마감 기본값 = 기준 시각 + 1일, 직접 고친 뒤에는 그대로
 function setDeadlineDefault(force) {
   const deadline = document.getElementById("task-deadline");
   if (force) delete deadline.dataset.touched;
@@ -654,6 +733,7 @@ function setDeadlineDefault(force) {
   }
 }
 
+// 과제 추가: 칸마다 검사, 통과하면 목록에 넣고 유형·중요도·마감은 유지
 function submitTask(event) {
   event.preventDefault();
   const nameInput = document.getElementById("task-name");
@@ -665,6 +745,7 @@ function submitTask(event) {
   const units = Number(unitsInput.value);
   const deadline = engineTime(deadlineInput.value);
   const base = recBaseTime();
+  // [칸, 오류 요소 id, 오류 문구], 빈 문구 = 통과
   const checks = [
     [nameInput, "task-name-error", !name ? "과제명을 입력하세요." : byteLength(name) > NAME_BYTES ? `너무 깁니다 (최대 ${NAME_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
     [subjectInput, "task-subject-error", !subject ? "과목을 입력하세요." : byteLength(subject) > SUBJECT_BYTES ? `너무 깁니다 (최대 ${SUBJECT_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
@@ -682,6 +763,7 @@ function submitTask(event) {
     (first.querySelector ? first.querySelector("button") || first : first).focus();
     return;
   }
+  // 과제 50개 제한
   if (rec.tasks.length >= MAX_TASKS) {
     document.getElementById("tasks-note").textContent = `과제는 최대 ${MAX_TASKS}개입니다. 더 넣으려면 먼저 삭제하세요.`;
     return;
@@ -697,6 +779,7 @@ function submitTask(event) {
   markRecStale();
 }
 
+// web_run에 넘길 남은 양 [{id, s, l, sr, lr}], 한도 없는 쪽과 안 씀 AI는 null
 function recQuotaPayload() {
   return data.ai.map((ai) => {
     const q = rec.quota.get(ai.id);
@@ -710,10 +793,12 @@ function recQuotaPayload() {
   });
 }
 
+// web_run에 넘길 과제 목록 (숫자도 문자열로)
 function taskPayload(tasks) {
   return tasks.map((t) => ({ id: t.id, name: t.name, subject: t.subject, type: t.type, units: String(t.units), value: String(t.value), deadline: t.deadline }));
 }
 
+// 1단계 검사: 빈칸 → 범위 → 재설정 순서로 첫 문제 칸과 안내 문구 반환
 function checkRecQuota() {
   const found = { missing: null, range: null, reset: null };
   for (const ai of data.ai) {
@@ -721,6 +806,7 @@ function checkRecQuota() {
     const missing = missingSides(ai).length > 0;
     setCardMissing(ai, missing);
     if (missing && !found.missing) found.missing = document.getElementById(`r-${ai.id}-${missingSides(ai)[0]}`);
+    // 안 씀 AI는 범위·재설정 검사 안 함
     if (q.off) continue;
     for (const side of sides(ai)) {
       const input = document.getElementById(`r-${ai.id}-${side}`);
@@ -736,20 +822,24 @@ function checkRecQuota() {
       }
     }
   }
+  // 빈칸 안내가 범위 오류보다 먼저
   if (found.missing) return { control: found.missing, message: MISSING_TEXT };
   if (found.range) return { control: found.range, message: "남은 양이 범위를 벗어났어요" };
   if (found.reset) return { control: found.reset, message: "재설정 시각을 확인하세요" };
   return null;
 }
 
+// 추천 받기 버튼 옆 안내
 function setRecMessage(text) {
   document.getElementById("rec-message").textContent = text;
 }
 
+// web_run이 돌려준 입력 오류를 해당 칸이나 과제 안내에 표시
 function applyRecErrors(errors) {
   const taskMessages = [];
   let first = null;
   for (const e of errors) {
+    // scope: now = 기준 시각, ai = 남은 양·재설정, 그 밖 = 과제
     if (e.scope === "now") {
       setFieldError(recBase, recBaseError, e.message);
       first = first || recBase;
@@ -771,12 +861,14 @@ function applyRecErrors(errors) {
   if (first) first.focus();
 }
 
+// 추천 받기: 입력 검사 후 web_run 실행, 결과를 rec state에 두고 render
 async function runRec() {
   if (!checkRecBase()) {
     recBase.focus();
     setRecMessage("기준 시각을 입력하세요.");
     return;
   }
+  // 모든 AI가 안 씀이면 엔진에 보내지 않음
   if (data.ai.every((ai) => rec.quota.get(ai.id).off)) {
     setRecMessage("쓸 AI를 하나 이상 남겨 주세요");
     document.getElementById("step-quota").scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
@@ -789,6 +881,7 @@ async function runRec() {
     bad.control.focus({ preventScroll: true });
     return;
   }
+  // 과제 0개
   if (!rec.tasks.length) {
     setRecMessage("2단계에 과제를 하나 이상 넣으세요.");
     document.getElementById("step-tasks").scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
@@ -803,6 +896,7 @@ async function runRec() {
   setBusy(1);
   setRecMessage("추천을 계산하는 중입니다...");
   try {
+    // web_run 결과: ok, order(처리 순서), assign, unassigned(이유), quota(AI별 전/후 잔여), steps(단계 설명)
     const r = await engineRun(input);
     if (!r.ok) {
       setRecMessage(r.message || "입력을 확인하세요.");
@@ -812,6 +906,7 @@ async function runRec() {
     rec.last = r;
     rec.lastInput = input;
     rec.stale = false;
+    // runId가 바뀌면 알고리즘 보기가 새 결과로 다시 채움
     rec.runId++;
     setRecMessage("");
     renderRecResult();
@@ -823,6 +918,7 @@ async function runRec() {
   }
 }
 
+// 처리 순서를 과제별로 묶음: 같은 AI는 단위를 합치고, 배정이 없던 과제는 뒤에
 function recGroups(r, tasks) {
   const groups = new Map();
   for (const o of r.order) {
@@ -838,6 +934,7 @@ function recGroups(r, tasks) {
   return list;
 }
 
+// 3단계 결과 카드 render: 배정 AI, 전부/일부/못 맡김, 먼저 하세요, 쉬운 이유
 function renderRecResult() {
   const r = rec.last;
   const input = rec.lastInput;
@@ -852,6 +949,7 @@ function renderRecResult() {
     const type = typeInfo(task.type);
     const u = left.get(g.id);
     const remain = u ? Number(u.left.split("/")[0]) : 0;
+    // 배정 없음 = none, 남은 단위 있음 = part, 나머지 = full
     const status = !g.pieces.length ? "none" : remain > 0 ? "part" : "full";
     if (status === "full") full++;
     else if (status === "part") part++;
@@ -886,6 +984,7 @@ function renderRecResult() {
   setBusy(0);
 }
 
+// 남는 양 막대: 이번에 쓴 AI를 위로, 안 쓴 AI는 흐리게, 안 씀 AI는 뺌
 function renderRecBars(r, input) {
   const box = document.getElementById("rec-bars");
   const shown = r.quota.filter((q) => aiById(q.id) && !input.off.has(q.id));
@@ -917,12 +1016,15 @@ function renderRecBars(r, input) {
   box.replaceChildren(...rows);
 }
 
+// '안 씀' AI의 한도를 -2(main.c의 "불가")로 바꾼 ai.csv 문자열
+// 잔여 0으로 보내면 엔진이 "한도 부족"으로 판정해 원래 이유(측정 데이터 없음 등)가 가려지므로 후보에서 아예 뺌
 function aiCsvWithout(off) {
   const { header, records } = parseCSV(data.csv.ai);
   const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   const lines = [header.map(cell).join(",")];
   for (const item of records) {
     const copy = { ...item };
+    // 짧은·긴 한도 모두 불가로
     if (off.has(copy.ai_id)) {
       copy.short_limit = "-2";
       copy.long_limit = "-2";
@@ -932,23 +1034,29 @@ function aiCsvWithout(off) {
   return lines.join("\n") + "\n";
 }
 
+// web_load로 '안 씀' 목록에 맞는 ai.csv를 다시 읽힘 (시연·기본 모드는 빈 목록 = 원본)
 async function engineFor(off) {
   const key = [...(off || [])].sort().join(",");
+  // 이미 같은 목록으로 읽혀 있으면 생략
   if (key === loadedOff) return;
+  // web_load(ai, types, profiles CSV) → ok, ai·types·profiles 목록
   const load = await engineCall("web_load", key ? aiCsvWithout(off) : data.csv.ai, data.csv.types, data.csv.profiles);
   if (!load.ok) throw new Error(load.message || "데이터를 다시 불러오지 못했습니다");
   loadedOff = key;
 }
 
+// 엔진 데이터를 입력의 '안 씀' 목록에 맞춘 뒤 web_run(기준 시각, 남은 양 JSON, 과제 JSON) 호출
 async function engineRun(input) {
   await engineFor(input.off);
   return engineCall("web_run", input.now, JSON.stringify(input.quota), JSON.stringify(taskPayload(input.tasks)));
 }
 
+// 엔진 설명 글의 "세션/주간"을 화면 용어 "짧은/긴 한도"로 바꿔 표시 (엔진 출력 자체는 그대로)
 function sideWords(text) {
   return String(text).replace(/세션/g, "짧은 한도").replace(/주간/g, "긴 한도");
 }
 
+// 시나리오 비교 표 한 줄 요약
 function compareOf(r) {
   return {
     now: r.now,
@@ -960,6 +1068,7 @@ function compareOf(r) {
   };
 }
 
+// 추천 받기의 마지막 입력·결과를 엔진 재실행 없이 알고리즘 보기에 채움
 function showRecInAlgo() {
   algo.input = { label: "rec", now: rec.lastInput.now, quota: rec.lastInput.quota, tasks: rec.lastInput.tasks, off: rec.lastInput.off };
   algo.last = rec.last;
@@ -970,6 +1079,7 @@ function showRecInAlgo() {
   setBusy(0);
 }
 
+// 알고리즘 보기 위쪽: 보는 입력 한 줄과 안내 문구
 function renderAlgoHeader() {
   const line = document.getElementById("algo-input-line");
   const banner = document.getElementById("algo-banner");
@@ -982,36 +1092,45 @@ function renderAlgoHeader() {
   if (input.label === "rec") line.textContent = `보는 입력: 추천 받기 (기준 시각 ${algo.last.now}, 과제 ${input.tasks.length}개)`;
   else line.textContent = `보는 입력: ${input.label === "demo" ? "시연 시나리오" : "최대치 비교"} (기준 시각 ${algo.last.now}, ${input.label === "demo" ? "데모 값" : "전부 최대치"}, 예시 작업 ${input.tasks.length}개)`;
   let message = "";
+  // 추천 받기 입력이 결과 뒤에 바뀜 / 추천 전이라 시연을 보여 줌
   if (input.label === "rec" && rec.stale) message = "추천 받기 입력이 바뀌었어요. 추천 받기를 다시 누르면 여기도 갱신돼요";
   else if (!rec.last && input.label === "demo") message = "아직 추천을 받지 않아 시연 시나리오를 보여주고 있어요";
   banner.textContent = message;
   banner.hidden = !message;
 }
 
+// 알고리즘 보기 자동 채우기: 새 추천 결과 → 없으면 시연 시나리오
+// 처음 열 때만 기본 모드 예제와 검증 4종을 자동 실행
 async function openAlgo() {
   if (!ready) return;
+  // 아직 안 본 추천 결과가 있으면 그것으로
   if (rec.last && algo.recRun !== rec.runId) showRecInAlgo();
+  // 보여 줄 결과가 없으면 시연 시나리오
   else if (!algo.last) {
     algo.input = scenarioInput("demo");
     await runAlgo();
   }
   renderAlgoHeader();
+  // 검증은 입력과 무관하므로 처음 한 번만
   if (algo.opened) return;
   algo.opened = true;
   await runBasic("example");
   await runVerify("all", true);
 }
 
+// 왜 이렇게 나왔는지 보기: 추천 결과를 알고리즘 보기에 채우고 그 과제의 단계 설명을 펼침
 function showWhy(taskId) {
   showRecInAlgo();
   showPage(document.getElementById("tab-algo"), false);
   const rows = [...document.querySelectorAll(`#order-card tr.step-row[data-task="${taskId}"]`)];
   for (const tr of rows) tr.querySelector(".row-toggle").click();
+  // 배정이 없던 과제는 미처리 작업 행으로
   const target = rows[0] || document.querySelector(`#unassigned-card tr[data-task="${taskId}"]`) || document.getElementById("unassigned-card");
   target.classList.add("is-target");
   target.scrollIntoView({ behavior: "auto", block: "start" });
 }
 
+// 시연 입력: 2026-12-01 14:00 + 예시 작업(원래 마감) + 데모 값 또는 최대치, 안 씀 없음
 function scenarioInput(label) {
   const quota = data.ai.map((ai) => ({
     id: ai.id,
@@ -1023,6 +1142,7 @@ function scenarioInput(label) {
   return { label, now: DEMO_NOW, quota, tasks: exampleTasksAsIs(), off: new Set() };
 }
 
+// 알고리즘 보기에서 다른 입력(시연·최대치)으로 web_run 실행
 async function runAlgo() {
   const input = algo.input;
   let ok = false;
@@ -1051,6 +1171,7 @@ async function runAlgo() {
   return ok;
 }
 
+// 지금까지 본 입력들의 결과 비교 표
 function renderCompare() {
   const box = document.getElementById("scenario-compare");
   const keys = ["demo", "max", "rec"].filter((key) => algo.compare[key]);
@@ -1067,6 +1188,7 @@ function renderCompare() {
   box.hidden = false;
 }
 
+// 알고리즘 보기 표 render: 요약, 처리 순서(행 펼침 설명), AI별 배분, 한도 전/후, 미처리
 function renderAlgoRun() {
   const r = algo.last;
   const summaryParts = cardParts(document.getElementById("run-summary-card"));
@@ -1092,10 +1214,12 @@ function renderAlgoRun() {
       toggle.setAttribute("aria-controls", detailId);
       toggle.setAttribute("aria-label", `${o.no}번째 선택 설명 펼치기`);
       toggle.append(el("span", "row-toggle-mark", "▸"), document.createTextNode(String(o.no)));
+      // 같은 작업의 두 번째 줄부터 "(이어서)"
       const again = seen.has(o.id);
       seen.add(o.id);
       const ratio = Number(o.ratio);
       const eff = Number(o.eff);
+      // 소모 비율은 %, 선택시점효율은 소수 1자리, 마감 임박만 배지
       const tr = row([toggle, `${o.id} ${o.name}${again ? " (이어서)" : ""}`, o.urgent ? el("span", "flag", "마감 임박") : "", `${(ratio * 100).toFixed(1)}%`, Number.isFinite(eff) ? eff.toFixed(1) : o.eff, aiLabel(o.ai), o.units], o.urgent);
       tr.classList.add("step-row");
       tr.dataset.task = o.id;
@@ -1132,6 +1256,7 @@ function renderAlgoRun() {
 
   const quotaParts = cardParts(document.getElementById("quota-card"));
   const offNow = (algo.input && algo.input.off) || new Set();
+  // 안 씀 AI는 엔진 값(불가) 대신 "안 씀"
   fillTable(quotaParts, r.quota, (q) => offNow.has(q.id)
     ? row([aiLabel(q.id), "안 씀", "안 씀", "안 씀", "안 씀", ""])
     : row([aiLabel(q.id), q.sBefore, q.sAfter, q.lBefore, q.lAfter, q.used ? "O" : ""]));
@@ -1142,12 +1267,14 @@ function renderAlgoRun() {
   fillMetrics(unParts.metrics, REASONS.map((reason) => [reason, `${r.unassigned.filter((u) => u.reason === reason).length}건`]));
   if (!r.unassigned.length) showEmpty(unParts, "처리하지 못한 작업 없음");
   else fillTable(unParts, r.unassigned, (u) => {
+    // 이유는 회색 글자, 주황 배경은 쓰지 않음
     const tr = row([`${u.id} ${u.name}`, u.left, el("span", "cell-note", u.reason)]);
     tr.dataset.task = u.id;
     return tr;
   });
 }
 
+// profiles.csv 등급·소모량 표 render: 행 = 유형, 열 = AI
 function renderProfiles() {
   const card = document.getElementById("profile-card");
   const parts = cardParts(card);
@@ -1172,6 +1299,7 @@ function renderProfiles() {
         td.textContent = "-";
       } else {
         td.append(el("strong", "", gradeText[p.grade] || String(p.grade)));
+        // 불가(0)는 소모량 생략, 측정 없는 쪽(-1)은 "모름"
         if (p.grade > 0) {
           const costs = sides(ai).map((side) => {
             const c = side === "s" ? p.sCost : p.lCost;
@@ -1186,6 +1314,7 @@ function renderProfiles() {
   });
 }
 
+// 마지막 검증의 콘솔 출력
 function showLog(text) {
   const pre = document.getElementById("log-text");
   const parts = cardParts(document.getElementById("log-card"));
@@ -1194,6 +1323,7 @@ function showLog(text) {
   parts.empty.hidden = !!text;
 }
 
+// 무작위 비교 100회 결과 (greedy vs 마감 무시 vs 완전 탐색)
 function renderRandom(d) {
   const metrics = cardParts(document.getElementById("verify-metrics-card"));
   fillMetrics(metrics.metrics, [
@@ -1223,6 +1353,7 @@ function renderRandom(d) {
   }
 }
 
+// 문제 행만 먼저 보여 주는 표: 문제 행이 없으면 앞 10줄, 전체 보기 토글
 function filteredTable(cardId, rows, pick, label, backLabel, buildRow) {
   const card = document.getElementById(cardId);
   const parts = cardParts(card);
@@ -1246,11 +1377,13 @@ function filteredTable(cardId, rows, pick, label, backLabel, buildRow) {
   draw();
 }
 
+// 동률 고정 테스트 (tie-break)
 function renderTie(rows) {
   fillTable(cardParts(document.getElementById("tie-card")), rows, (r) =>
     row([r.case, r.desc, r.ratio, r.load, r.expect, r.got, r.ok ? "O" : el("span", "rate-low", "X")]));
 }
 
+// 반례: 현실 모드 vs 마감 무시 greedy
 function renderCounter(d) {
   const box = document.getElementById("counterexample");
   box.replaceChildren(el("p", "", d.text), el("p", "", `기대 결과와 ${d.ok ? "일치 (O)" : "불일치 (X)"}`));
@@ -1259,6 +1392,7 @@ function renderCounter(d) {
     row([r.mode, r.first, r.firstValue, r.second, r.secondValue, r.total, String(r.missed)], r.missed > 0));
 }
 
+// DP 비교와 정수 greedy < DP 사례
 function renderDp(d) {
   const parts = cardParts(document.getElementById("dp-card"));
   fillMetrics(parts.metrics, [
@@ -1298,12 +1432,15 @@ function renderDp(d) {
   card.hidden = false;
 }
 
+// 실행 시간 측정 표, 시간 초과는 회색 글자
 function renderTime(rows) {
   fillTable(cardParts(document.getElementById("time-card")), rows, (r) =>
     row([String(r.n), r.greedy, r.dp, r.timeout ? el("span", "cell-note", r.brute) : r.brute, rateCell(r.rate)]));
 }
 
+// 검증 실행: web_verify(항목) → 항목별 결과 JSON과 콘솔 출력(log)
 async function runVerify(part, auto) {
+  // all = 실행 시간 측정을 뺀 네 항목
   const parts = part === "all" ? ["random", "tie", "counter", "dp"] : [part];
   const stateEl = document.getElementById("verify-state");
   const logs = [];
@@ -1312,6 +1449,7 @@ async function runVerify(part, auto) {
   const tick = () => {
     stateEl.textContent = `${label} ${Math.floor((performance.now() - started) / 1000)}초 지남`;
   };
+  // 실행 시간 측정은 약 20초라 1초마다 경과 초 갱신
   const timer = setInterval(tick, 1000);
   setBusy(1);
   try {
@@ -1319,6 +1457,7 @@ async function runVerify(part, auto) {
       const p = parts[i];
       label = `실행 중: ${VERIFY_NAMES[p]}${parts.length > 1 ? ` (${i + 1}/${parts.length})` : ""}...`;
       tick();
+      // web_verify는 main.c 내부 사례로 돌아 입력과 무관
       const r = await engineCall("web_verify", p);
       if (!r.ok) throw new Error(r.message);
       if (r.log) logs.push(r.log);
@@ -1330,6 +1469,7 @@ async function runVerify(part, auto) {
     }
     clearInterval(timer);
     stateEl.textContent = `${auto ? "자동 실행 완료" : "완료"}: ${parts.map((p) => VERIFY_NAMES[p]).join(", ")} (${((performance.now() - started) / 1000).toFixed(1)}초)`;
+    // 자동 실행 때는 스크롤하지 않음
     const target = auto ? null : document.getElementById(VERIFY_CARDS[part]);
     if (target) target.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
   } catch (err) {
@@ -1341,6 +1481,7 @@ async function runVerify(part, auto) {
   }
 }
 
+// 기본 모드 AI 버튼
 function renderBasicChoices() {
   const box = document.getElementById("basic-choices");
   for (const button of box.querySelectorAll("[data-basic]:not([data-basic='example'])")) button.remove();
@@ -1353,6 +1494,7 @@ function renderBasicChoices() {
   }
 }
 
+// 기본 모드(분할 배낭): 예제는 바로, AI는 보고 있는 입력으로 web_run 후 web_basic
 async function runBasic(arg) {
   const card = document.getElementById("basic-card");
   const parts = cardParts(card);
@@ -1360,10 +1502,12 @@ async function runBasic(arg) {
   const excluded = document.getElementById("basic-excluded");
   setBusy(1);
   try {
+    // web_basic은 마지막 web_run state를 쓰므로 보고 있는 입력으로 먼저 다시 실행
     if (arg !== "example") {
       const again = await engineRun(algo.input);
       if (!again.ok) throw new Error(again.message || "입력 오류");
     }
+    // web_basic("example" 또는 ai_id) → AI, 자원, 순위별 배분, 빠진 작업
     const r = await engineCall("web_basic", arg);
     if (!r.ok) {
       note.textContent = r.message;
@@ -1396,6 +1540,7 @@ async function runBasic(arg) {
 const tabList = document.querySelector(".tabs");
 const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
 
+// 페이지 전환: 떠나는 페이지 스크롤 저장, 들어갈 페이지 스크롤 복원, 알고리즘 보기는 자동 채우기
 function showPage(selected, focus) {
   const current = tabs.find((tab) => !document.getElementById(tab.getAttribute("aria-controls")).hidden);
   if (current) pageScroll[current.getAttribute("aria-controls")] = window.scrollY;
@@ -1416,6 +1561,7 @@ tabList.addEventListener("click", (event) => {
   if (tab) showPage(tab);
 });
 
+// 화살표·Home·End로 메뉴 이동
 tabList.addEventListener("keydown", (event) => {
   const current = tabs.indexOf(event.target);
   if (current < 0) return;
@@ -1433,8 +1579,10 @@ tabList.addEventListener("keydown", (event) => {
   showPage(tabs[next]);
 });
 
+// 시작: file:// 확인, 고정 데이터 fetch, web_load, localStorage 복원, 첫 render
 async function start() {
   recBase.value = inputTime(new Date());
+  // file://에서는 fetch와 worker가 막히므로 로컬 서버 안내만 표시
   if (location.protocol === "file:" || !worker) {
     document.getElementById("file-warning").hidden = false;
     setStatus("로컬 서버로 열어야 합니다 (예: python -m http.server 8000 --directory ui)");
@@ -1458,6 +1606,7 @@ async function start() {
   data.csv = { ai: aiCsv, types: typesCsv, profiles: profilesCsv };
   let load;
   try {
+    // web_load → AI(한도·주기·데모 잔여), 유형, 등급·소모량
     load = await engineCall("web_load", aiCsv, typesCsv, profilesCsv);
   } catch (err) {
     setStatus(`엔진 오류: ${err.message}`);
@@ -1472,6 +1621,7 @@ async function start() {
   data.profiles = load.profiles;
   data.exampleTasks = parseCSV(tasksCsv).records;
   for (const ai of data.ai) rec.quota.set(ai.id, { s: "", l: "", sr: "", lr: "", off: false });
+  // 저장된 추천 받기 입력 복원
   loadRec();
   setDeadlineDefault(true);
   document.getElementById("help-units").textContent = ` (${data.types.map((t) => `${t.name} = ${t.unit}`).join(", ")})`;
@@ -1483,9 +1633,11 @@ async function start() {
   ready = true;
   setBusy(0);
   setStatus(`엔진 준비 완료 · AI ${data.ai.length}개 · 과제 유형 ${data.types.length}개`);
+  // 준비 전에 알고리즘 보기를 열었으면 지금 채움
   if (!document.getElementById("page-algo").hidden) openAlgo();
 }
 
+// 이벤트 연결
 recBase.addEventListener("input", () => {
   checkRecBase();
   setDeadlineDefault(false);

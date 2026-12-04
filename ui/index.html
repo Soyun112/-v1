@@ -8,6 +8,7 @@
   <script src="./app.js" defer></script>
 </head>
 <body>
+<!-- 아이콘 symbol 모음 (use href로 참조) -->
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-8.5 9L12 17l8.5-5m-17 4L12 21l8.5-5"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></symbol>
 <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3 7 1.5 1.5L7 5.5M10 7h10M3 13l1.5 1.5L7 11.5M10 13h10M4 19h3m3 0h10"/></symbol>
@@ -23,7 +24,9 @@
 <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 3.5h14V16l-4.5 4.5H5ZM14.5 20.5V16H19M8.5 8h7m-7 4H14"/></symbol>
 </svg>
 
+<!-- 왼쪽 사이드바 + 본문 두 칸 구조 -->
 <div class="app-shell">
+<!-- 사이드바: 페이지 메뉴와 엔진 상태 -->
 <aside class="sidebar" aria-label="메뉴">
   <div class="brand">
     <svg class="brand-mark" viewBox="0 0 38 38" aria-hidden="true">
@@ -35,6 +38,7 @@
     </svg>
     <span>Quota Lab</span>
   </div>
+  <!-- 페이지 메뉴: 추천 받기 / 알고리즘 보기 -->
   <div class="tabs" role="tablist" aria-label="페이지" aria-orientation="vertical">
     <span class="nav-label" aria-hidden="true">페이지</span>
     <button type="button" role="tab" id="tab-rec" aria-controls="page-rec" aria-selected="true" tabindex="0">
@@ -44,13 +48,18 @@
       <svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg><span>알고리즘 보기</span>
     </button>
   </div>
+  <!-- 엔진 상태 문구 (app.js setStatus) -->
   <div class="local-mode"><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg><span id="engine-status" aria-live="polite">엔진과 고정 데이터를 불러오는 중입니다.</span></div>
 </aside>
 
+<!-- 본문 -->
 <main class="workspace">
+  <!-- file://로 열었을 때만 보이는 로컬 서버 안내 -->
   <p class="stale-banner file-warning" id="file-warning" hidden>로컬 서버로 열어야 합니다 (예: python -m http.server 8000 --directory ui)</p>
 
+  <!-- 페이지 1: 추천 받기 (실사용자용) -->
   <section class="page" id="page-rec" role="tabpanel" aria-labelledby="tab-rec">
+    <!-- 머리 카드: 안내 3줄과 기준 시각 -->
     <div class="workbench">
       <header class="cover">
         <div class="cover-copy">
@@ -73,11 +82,13 @@
       </div>
     </div>
 
+    <!-- 입력 초기화 (입력은 localStorage에 자동 저장) -->
     <div class="rec-tools">
       <button type="button" class="choice-button" id="reset-inputs">입력 초기화</button>
       <span class="toolbar-note">입력한 남은 양과 과제는 이 브라우저에 자동으로 저장됩니다</span>
     </div>
 
+    <!-- 1단계: AI별 남은 양, AI 카드는 app.js가 render -->
     <article class="card step-card" id="step-quota">
       <header class="card-head">
         <h3><span class="step-no">1</span>내 AI 남은 양</h3>
@@ -92,6 +103,7 @@
       </div>
     </article>
 
+    <!-- 2단계: 과제 추가 폼과 과제 목록 -->
     <article class="card step-card" id="step-tasks">
       <header class="card-head">
         <h3><span class="step-no">2</span>이번에 할 과제</h3>
@@ -157,6 +169,7 @@
       </div>
     </article>
 
+    <!-- 3단계: 추천 받기 버튼, 결과 카드, 남는 양 막대 -->
     <article class="card step-card" id="step-result">
       <header class="card-head">
         <h3><span class="step-no">3</span>추천 결과</h3>
@@ -177,6 +190,7 @@
       </div>
     </article>
 
+    <!-- 용어 도움말 (접힘) -->
     <details class="card help-card">
       <summary class="card-head"><h3><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>용어 도움말</h3></summary>
       <dl class="help-list" id="help-list">
@@ -189,12 +203,15 @@
     </details>
   </section>
 
+  <!-- 페이지 2: 알고리즘 보기 (발표용), 열면 app.js가 자동으로 채움 -->
   <section class="page" id="page-algo" role="tabpanel" aria-labelledby="tab-algo" hidden>
     <h2 class="panel-title">알고리즘 보기</h2>
+    <!-- 지금 보는 입력 한 줄, 용어 안내, stale·시연 안내 -->
     <p class="algo-input-line" id="algo-input-line" aria-live="polite">불러오는 중입니다</p>
     <p class="algo-term-note">여기서 작업 = 추천 받기의 과제</p>
     <p class="stale-banner" id="algo-banner" hidden></p>
 
+    <!-- 알고리즘: 의사코드, 공식, 화면 용어 대응표 -->
     <details class="card algo-card" id="algo-card" open>
       <summary class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>알고리즘</h3>
@@ -221,6 +238,7 @@
       </dl>
     </details>
 
+    <!-- 보고 있는 입력의 greedy 결과: 요약, 처리 순서, AI별 배분, 한도 전/후, 미처리 -->
     <article class="card" id="run-summary-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>배분 요약</h3>
@@ -333,6 +351,7 @@
       </div>
     </article>
 
+    <!-- profiles.csv 유형별 AI 등급·소모량 표 -->
     <article class="card" id="profile-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-grid"></use></svg>유형별 AI 등급·소모량</h3>
@@ -351,6 +370,7 @@
       </div>
     </article>
 
+    <!-- 다른 입력으로 비교: 시연 시나리오, 최대치, 추천 받기 입력으로 돌아가기 -->
     <article class="card" id="demo-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-chip"></use></svg>다른 입력으로 비교</h3>
@@ -365,6 +385,7 @@
       <div id="scenario-compare" hidden></div>
     </article>
 
+    <!-- 검증: main.c 내부 사례, 처음 열 때 자동 실행 (실행 시간 측정만 버튼) -->
     <h2 class="panel-title section-title">검증</h2>
     <p class="verify-intro">검증은 main.c가 만든 내부 사례로 돌아가며 입력과 무관합니다. (기본 모드의 AI 버튼만 위에서 보고 있는 입력을 씁니다.)</p>
 
@@ -549,6 +570,7 @@
       </div>
     </article>
 
+    <!-- 기본 모드(분할 배낭): 처음엔 손 계산 예제, AI 버튼은 보고 있는 입력 기준 -->
     <article class="card" id="basic-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>기본 모드 (분할 배낭)</h3>
@@ -585,6 +607,7 @@
       <div id="basic-excluded" hidden></div>
     </article>
 
+    <!-- 마지막 검증의 콘솔 출력 -->
     <article class="card" id="log-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-monitor"></use></svg>콘솔 출력</h3>
