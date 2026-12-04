@@ -13,13 +13,17 @@ const DEMO_NOW = "2026-12-01 14:00";
 const MAX_UNITS = 20;
 const NAME_BYTES = 95;
 const SUBJECT_BYTES = 47;
+const MAX_TASKS = 50;
+const STORE_KEY = "quotaLab.rec.v1";
 const MISSING_TEXT = "남은 양을 넣거나 '이 AI 안 씀'을 체크하세요";
 const VERIFY_CARDS = { random: "verify-metrics-card", tie: "tie-card", counter: "counter-card", dp: "dp-card", time: "time-card", all: "verify-metrics-card" };
 const VERIFY_NAMES = { random: "무작위 비교", tie: "동률 고정 테스트", counter: "반례", dp: "DP 비교", time: "실행 시간 측정" };
 const SCENARIO_NAMES = { demo: "시연 시나리오 (데모 값)", max: "최대치 비교 (전부 최대치)", rec: "추천 받기 입력" };
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-const data = { ai: [], types: [], profiles: [], exampleTasks: [] };
+const data = { ai: [], types: [], profiles: [], exampleTasks: [], csv: null };
+const pageScroll = { "page-rec": 0, "page-algo": 0 };
+let loadedOff = "";
 const rec = {
   runId: 0,
   quota: new Map(),
@@ -33,24 +37,35 @@ const algo = { input: null, last: null, compare: {}, recRun: 0, opened: false };
 let ready = false;
 let busy = 0;
 
-const worker = new Worker("./worker.js");
 const pending = new Map();
 let callSeq = 0;
+let worker = null;
+try {
+  worker = new Worker("./worker.js");
+} catch (err) {
+  worker = null;
+}
 
-worker.addEventListener("message", (event) => {
-  const job = pending.get(event.data.id);
-  if (!job) return;
-  pending.delete(event.data.id);
-  if (event.data.error) job.reject(new Error(event.data.error));
-  else job.resolve(event.data.result);
-});
+if (worker) {
+  worker.addEventListener("message", (event) => {
+    const job = pending.get(event.data.id);
+    if (!job) return;
+    pending.delete(event.data.id);
+    if (event.data.error) job.reject(new Error(event.data.error));
+    else job.resolve(event.data.result);
+  });
 
-worker.addEventListener("error", () => {
-  setStatus("WebAssembly 엔진을 불러오지 못했습니다. engine.js와 engine.wasm이 ui 폴더에 있는지, 로컬 서버로 열었는지 확인하세요.");
-});
+  worker.addEventListener("error", () => {
+    setStatus("WebAssembly 엔진을 불러오지 못했습니다. engine.js와 engine.wasm이 ui 폴더에 있는지, 로컬 서버로 열었는지 확인하세요.");
+  });
+}
 
 function engineCall(name, ...args) {
   return new Promise((resolve, reject) => {
+    if (!worker) {
+      reject(new Error("엔진을 시작하지 못했습니다"));
+      return;
+    }
     const id = ++callSeq;
     pending.set(id, { resolve, reject });
     worker.postMessage({ id, name, args });
@@ -290,7 +305,70 @@ function checkRecBase() {
   return ok;
 }
 
+function saveRec() {
+  try {
+    const quota = {};
+    for (const [id, q] of rec.quota) quota[id] = { s: q.s, l: q.l, sr: q.sr, lr: q.lr, off: q.off };
+    localStorage.setItem(STORE_KEY, JSON.stringify({ base: recBase.value, quota, tasks: rec.tasks }));
+  } catch (err) {
+    return;
+  }
+}
+
+function loadRec() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+  } catch (err) {
+    saved = null;
+  }
+  if (!saved || typeof saved !== "object") return;
+  if (typeof saved.base === "string" && engineTime(saved.base)) recBase.value = saved.base;
+  if (saved.quota && typeof saved.quota === "object") {
+    for (const ai of data.ai) {
+      const q = saved.quota[ai.id];
+      if (!q) continue;
+      rec.quota.set(ai.id, { s: String(q.s ?? ""), l: String(q.l ?? ""), sr: String(q.sr ?? ""), lr: String(q.lr ?? ""), off: !!q.off });
+    }
+  }
+  if (Array.isArray(saved.tasks)) {
+    rec.tasks = saved.tasks
+      .filter((t) => t && typeof t.id === "string" && typeof t.name === "string" && data.types.some((x) => x.code === t.type))
+      .slice(0, MAX_TASKS)
+      .map((t) => ({ id: t.id, name: t.name, subject: String(t.subject || ""), type: t.type, units: Number(t.units), value: Number(t.value), deadline: String(t.deadline || "") }));
+  }
+}
+
+function resetInputs() {
+  if (!window.confirm("입력한 남은 양, '이 AI 안 씀' 체크, 과제, 기준 시각을 모두 지울까요?")) return;
+  try {
+    localStorage.removeItem(STORE_KEY);
+  } catch (err) {
+    setStatus("브라우저 저장소를 지우지 못했습니다");
+  }
+  for (const ai of data.ai) rec.quota.set(ai.id, { s: "", l: "", sr: "", lr: "", off: false });
+  rec.tasks = [];
+  rec.last = null;
+  rec.lastInput = null;
+  rec.stale = false;
+  if (algo.input && algo.input.label === "rec") {
+    algo.input = null;
+    algo.last = null;
+  }
+  recBase.value = inputTime(new Date());
+  checkRecBase();
+  setDeadlineDefault(true);
+  renderRecAi();
+  renderRecTasks();
+  document.getElementById("rec-results").hidden = true;
+  document.getElementById("rec-stale").hidden = true;
+  document.getElementById("tasks-note").textContent = "입력을 초기화했습니다.";
+  setRecMessage("");
+  setBusy(0);
+}
+
 function markRecStale() {
+  saveRec();
   if (rec.last && !rec.stale) {
     rec.stale = true;
     document.getElementById("rec-stale").hidden = false;
@@ -518,6 +596,10 @@ function loadExample() {
     return;
   }
   if (rec.tasks.length && !window.confirm(`지금 과제 ${rec.tasks.length}개를 지우고 예시 과제로 바꿀까요?`)) return;
+  if (data.exampleTasks.length > MAX_TASKS) {
+    document.getElementById("tasks-note").textContent = `과제는 최대 ${MAX_TASKS}개입니다.`;
+    return;
+  }
   rec.tasks = exampleTasksFrom(recBaseTime());
   document.getElementById("tasks-note").textContent = `예시 과제 ${rec.tasks.length}개를 넣었습니다. 마감은 기준 시각 + 1~4일입니다.`;
   renderRecTasks();
@@ -584,7 +666,7 @@ function submitTask(event) {
   const deadline = engineTime(deadlineInput.value);
   const base = recBaseTime();
   const checks = [
-    [nameInput, "task-name-error", !name ? "작업명을 입력하세요." : byteLength(name) > NAME_BYTES ? `너무 깁니다 (최대 ${NAME_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
+    [nameInput, "task-name-error", !name ? "과제명을 입력하세요." : byteLength(name) > NAME_BYTES ? `너무 깁니다 (최대 ${NAME_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
     [subjectInput, "task-subject-error", !subject ? "과목을 입력하세요." : byteLength(subject) > SUBJECT_BYTES ? `너무 깁니다 (최대 ${SUBJECT_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
     [document.getElementById("task-type"), "task-type-error", rec.form.type ? "" : "유형을 고르세요."],
     [unitsInput, "task-units-error", unitsInput.value === "" ? "단위 수를 입력하세요." : !Number.isInteger(units) || units < 1 || units > MAX_UNITS ? `1~${MAX_UNITS} 사이 정수로 입력하세요.` : ""],
@@ -598,6 +680,10 @@ function submitTask(event) {
   }
   if (first) {
     (first.querySelector ? first.querySelector("button") || first : first).focus();
+    return;
+  }
+  if (rec.tasks.length >= MAX_TASKS) {
+    document.getElementById("tasks-note").textContent = `과제는 최대 ${MAX_TASKS}개입니다. 더 넣으려면 먼저 삭제하세요.`;
     return;
   }
   const task = { id: nextTaskId(), name, subject, type: rec.form.type, units, value: rec.form.value, deadline };
@@ -616,8 +702,8 @@ function recQuotaPayload() {
     const q = rec.quota.get(ai.id);
     return {
       id: ai.id,
-      s: ai.sLimit >= 0 ? (q.off ? 0 : Number(q.s)) : null,
-      l: ai.lLimit >= 0 ? (q.off ? 0 : Number(q.l)) : null,
+      s: ai.sLimit >= 0 && !q.off ? Number(q.s) : null,
+      l: ai.lLimit >= 0 && !q.off ? Number(q.l) : null,
       sr: q.off ? "" : engineTime(q.sr) || "",
       lr: q.off ? "" : engineTime(q.lr) || ""
     };
@@ -629,28 +715,31 @@ function taskPayload(tasks) {
 }
 
 function checkRecQuota() {
-  let first = null;
+  const found = { missing: null, range: null, reset: null };
   for (const ai of data.ai) {
     const q = rec.quota.get(ai.id);
     const missing = missingSides(ai).length > 0;
     setCardMissing(ai, missing);
-    if (missing && !first) first = document.getElementById(`r-${ai.id}-${missingSides(ai)[0]}`);
+    if (missing && !found.missing) found.missing = document.getElementById(`r-${ai.id}-${missingSides(ai)[0]}`);
     if (q.off) continue;
     for (const side of sides(ai)) {
       const input = document.getElementById(`r-${ai.id}-${side}`);
       const msg = checkLeft(ai, side, q[side]);
       setFieldError(input, document.getElementById(`${input.id}-error`), msg);
-      if (msg && !first) first = input;
+      if (msg && !found.range) found.range = input;
       const reset = document.getElementById(`r-${ai.id}-${side}r`);
       const rmsg = checkReset(q[`${side}r`]);
       setFieldError(reset, document.getElementById(`${reset.id}-error`), rmsg);
       if (rmsg) {
         reset.closest("details").open = true;
-        if (!first) first = reset;
+        if (!found.reset) found.reset = reset;
       }
     }
   }
-  return first;
+  if (found.missing) return { control: found.missing, message: MISSING_TEXT };
+  if (found.range) return { control: found.range, message: "남은 양이 범위를 벗어났어요" };
+  if (found.reset) return { control: found.reset, message: "재설정 시각을 확인하세요" };
+  return null;
 }
 
 function setRecMessage(text) {
@@ -688,11 +777,16 @@ async function runRec() {
     setRecMessage("기준 시각을 입력하세요.");
     return;
   }
+  if (data.ai.every((ai) => rec.quota.get(ai.id).off)) {
+    setRecMessage("쓸 AI를 하나 이상 남겨 주세요");
+    document.getElementById("step-quota").scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
+    return;
+  }
   const bad = checkRecQuota();
   if (bad) {
-    setRecMessage("1단계 AI 남은 양을 확인하세요. 표시된 카드에 값을 넣거나 '이 AI 안 씀'을 체크하세요.");
-    bad.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "center" });
-    bad.focus({ preventScroll: true });
+    setRecMessage(bad.message);
+    bad.control.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "center" });
+    bad.control.focus({ preventScroll: true });
     return;
   }
   if (!rec.tasks.length) {
@@ -709,7 +803,7 @@ async function runRec() {
   setBusy(1);
   setRecMessage("추천을 계산하는 중입니다...");
   try {
-    const r = await engineCall("web_run", input.now, JSON.stringify(input.quota), JSON.stringify(taskPayload(input.tasks)));
+    const r = await engineRun(input);
     if (!r.ok) {
       setRecMessage(r.message || "입력을 확인하세요.");
       if (r.errors) applyRecErrors(r.errors);
@@ -823,6 +917,38 @@ function renderRecBars(r, input) {
   box.replaceChildren(...rows);
 }
 
+function aiCsvWithout(off) {
+  const { header, records } = parseCSV(data.csv.ai);
+  const cell = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const lines = [header.map(cell).join(",")];
+  for (const item of records) {
+    const copy = { ...item };
+    if (off.has(copy.ai_id)) {
+      copy.short_limit = "-2";
+      copy.long_limit = "-2";
+    }
+    lines.push(header.map((h) => cell(copy[h] ?? "")).join(","));
+  }
+  return lines.join("\n") + "\n";
+}
+
+async function engineFor(off) {
+  const key = [...(off || [])].sort().join(",");
+  if (key === loadedOff) return;
+  const load = await engineCall("web_load", key ? aiCsvWithout(off) : data.csv.ai, data.csv.types, data.csv.profiles);
+  if (!load.ok) throw new Error(load.message || "데이터를 다시 불러오지 못했습니다");
+  loadedOff = key;
+}
+
+async function engineRun(input) {
+  await engineFor(input.off);
+  return engineCall("web_run", input.now, JSON.stringify(input.quota), JSON.stringify(taskPayload(input.tasks)));
+}
+
+function sideWords(text) {
+  return String(text).replace(/세션/g, "짧은 한도").replace(/주간/g, "긴 한도");
+}
+
 function compareOf(r) {
   return {
     now: r.now,
@@ -835,7 +961,7 @@ function compareOf(r) {
 }
 
 function showRecInAlgo() {
-  algo.input = { label: "rec", now: rec.lastInput.now, quota: rec.lastInput.quota, tasks: rec.lastInput.tasks };
+  algo.input = { label: "rec", now: rec.lastInput.now, quota: rec.lastInput.quota, tasks: rec.lastInput.tasks, off: rec.lastInput.off };
   algo.last = rec.last;
   algo.recRun = rec.runId;
   algo.compare.rec = compareOf(rec.last);
@@ -894,7 +1020,7 @@ function scenarioInput(label) {
     sr: "",
     lr: ""
   }));
-  return { label, now: DEMO_NOW, quota, tasks: exampleTasksAsIs() };
+  return { label, now: DEMO_NOW, quota, tasks: exampleTasksAsIs(), off: new Set() };
 }
 
 async function runAlgo() {
@@ -905,7 +1031,7 @@ async function runAlgo() {
   stateEl.textContent = `실행 중: ${SCENARIO_NAMES[input.label]}...`;
   document.getElementById("algo-input-line").textContent = `불러오는 중: ${SCENARIO_NAMES[input.label]}`;
   try {
-    const r = await engineCall("web_run", input.now, JSON.stringify(input.quota), JSON.stringify(taskPayload(input.tasks)));
+    const r = await engineRun(input);
     if (!r.ok) {
       const detail = (r.errors || []).map((e) => `${e.id} ${e.field}: ${e.message}`).join(" / ");
       stateEl.textContent = `${r.message || "입력 오류"} ${detail}`;
@@ -978,7 +1104,7 @@ function renderAlgoRun() {
       detail.hidden = true;
       const td = el("td");
       td.colSpan = 7;
-      td.append(el("pre", "explain-text", r.steps[i] || "설명 없음"));
+      td.append(el("pre", "explain-text", sideWords(r.steps[i] || "설명 없음")));
       detail.append(td);
       const flip = () => {
         const open = toggle.getAttribute("aria-expanded") !== "true";
@@ -1005,7 +1131,10 @@ function renderAlgoRun() {
   else fillTable(assignParts, r.assign, (a) => row([`${a.id} ${a.name}`, aiLabel(a.ai), a.units, a.sAfter, a.lAfter]));
 
   const quotaParts = cardParts(document.getElementById("quota-card"));
-  fillTable(quotaParts, r.quota, (q) => row([aiLabel(q.id), q.sBefore, q.sAfter, q.lBefore, q.lAfter, q.used ? "O" : ""]));
+  const offNow = (algo.input && algo.input.off) || new Set();
+  fillTable(quotaParts, r.quota, (q) => offNow.has(q.id)
+    ? row([aiLabel(q.id), "안 씀", "안 씀", "안 씀", "안 씀", ""])
+    : row([aiLabel(q.id), q.sBefore, q.sAfter, q.lBefore, q.lAfter, q.used ? "O" : ""]));
 
   renderCompare();
 
@@ -1013,7 +1142,7 @@ function renderAlgoRun() {
   fillMetrics(unParts.metrics, REASONS.map((reason) => [reason, `${r.unassigned.filter((u) => u.reason === reason).length}건`]));
   if (!r.unassigned.length) showEmpty(unParts, "처리하지 못한 작업 없음");
   else fillTable(unParts, r.unassigned, (u) => {
-    const tr = row([`${u.id} ${u.name}`, u.left, u.reason], true);
+    const tr = row([`${u.id} ${u.name}`, u.left, el("span", "cell-note", u.reason)]);
     tr.dataset.task = u.id;
     return tr;
   });
@@ -1119,7 +1248,7 @@ function filteredTable(cardId, rows, pick, label, backLabel, buildRow) {
 
 function renderTie(rows) {
   fillTable(cardParts(document.getElementById("tie-card")), rows, (r) =>
-    row([r.case, r.desc, r.ratio, r.load, r.expect, r.got, r.ok ? "O" : el("span", "flag", "X")], !r.ok));
+    row([r.case, r.desc, r.ratio, r.load, r.expect, r.got, r.ok ? "O" : el("span", "rate-low", "X")]));
 }
 
 function renderCounter(d) {
@@ -1171,7 +1300,7 @@ function renderDp(d) {
 
 function renderTime(rows) {
   fillTable(cardParts(document.getElementById("time-card")), rows, (r) =>
-    row([String(r.n), r.greedy, r.dp, r.timeout ? el("span", "flag", r.brute) : r.brute, rateCell(r.rate)], r.timeout));
+    row([String(r.n), r.greedy, r.dp, r.timeout ? el("span", "cell-note", r.brute) : r.brute, rateCell(r.rate)]));
 }
 
 async function runVerify(part, auto) {
@@ -1179,11 +1308,17 @@ async function runVerify(part, auto) {
   const stateEl = document.getElementById("verify-state");
   const logs = [];
   const started = performance.now();
+  let label = "";
+  const tick = () => {
+    stateEl.textContent = `${label} ${Math.floor((performance.now() - started) / 1000)}초 지남`;
+  };
+  const timer = setInterval(tick, 1000);
   setBusy(1);
   try {
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
-      stateEl.textContent = `실행 중: ${VERIFY_NAMES[p]}${parts.length > 1 ? ` (${i + 1}/${parts.length})` : ""}...`;
+      label = `실행 중: ${VERIFY_NAMES[p]}${parts.length > 1 ? ` (${i + 1}/${parts.length})` : ""}...`;
+      tick();
       const r = await engineCall("web_verify", p);
       if (!r.ok) throw new Error(r.message);
       if (r.log) logs.push(r.log);
@@ -1193,12 +1328,14 @@ async function runVerify(part, auto) {
       else if (p === "dp") renderDp(r.dp);
       else if (p === "time") renderTime(r.time);
     }
+    clearInterval(timer);
     stateEl.textContent = `${auto ? "자동 실행 완료" : "완료"}: ${parts.map((p) => VERIFY_NAMES[p]).join(", ")} (${((performance.now() - started) / 1000).toFixed(1)}초)`;
     const target = auto ? null : document.getElementById(VERIFY_CARDS[part]);
     if (target) target.scrollIntoView({ behavior: reduceMotion.matches ? "auto" : "smooth", block: "start" });
   } catch (err) {
     stateEl.textContent = `오류: ${err.message}`;
   } finally {
+    clearInterval(timer);
     showLog(logs.join("\n"));
     setBusy(-1);
   }
@@ -1224,8 +1361,7 @@ async function runBasic(arg) {
   setBusy(1);
   try {
     if (arg !== "example") {
-      const input = algo.input;
-      const again = await engineCall("web_run", input.now, JSON.stringify(input.quota), JSON.stringify(taskPayload(input.tasks)));
+      const again = await engineRun(algo.input);
       if (!again.ok) throw new Error(again.message || "입력 오류");
     }
     const r = await engineCall("web_basic", arg);
@@ -1240,12 +1376,12 @@ async function runBasic(arg) {
       ? "예제: 자원 10, A(단위 3, 가치 6, 소모 2), B(단위 4, 가치 4, 소모 2), C(단위 2, 가치 3, 소모 3)"
       : `${SCENARIO_NAMES[algo.input.label]} 입력(기준 시각 ${algo.last.now})의 잔여량과 작업 기준. 효율 = 중요도 / 단위당 소모`;
     if (arg === "example") note.textContent += ". AI 버튼을 누르면 위에서 보고 있는 입력으로 계산합니다";
-    fillMetrics(parts.metrics, [["AI", arg === "example" ? r.ai : aiLabel(r.ai)], ["자원", r.side], ["총가치", r.total], ["사용 자원", r.used]]);
+    fillMetrics(parts.metrics, [["AI", arg === "example" ? "예제 AI" : aiLabel(r.ai)], ["자원", sideWords(r.side)], ["총가치", r.total], ["사용 자원", r.used]]);
     if (!r.order.length) showEmpty(parts, "대상 작업 없음");
-    else fillTable(parts, r.order, (o) => row([String(o.rank), `${o.id} ${o.name}`, String(o.units), o.value, o.cost, o.eff, o.amount, o.gain, o.rest, o.note], o.note !== "전부"));
+    else fillTable(parts, r.order, (o) => row([String(o.rank), `${o.id} ${o.name}`, String(o.units), o.value, o.cost, o.eff, o.amount, o.gain, o.rest, o.note === "전부" ? o.note : el("span", "cell-note", o.note)]));
     if (r.excluded.length) {
       excluded.replaceChildren(el("p", "table-note", "대상에서 빠진 작업"),
-        simpleTable("대상에서 빠진 작업", ["작업", "이유"], r.excluded.map((x) => row([`${x.id} ${x.name}`, x.reason]))));
+        simpleTable("대상에서 빠진 작업", ["작업", "이유"], r.excluded.map((x) => row([`${x.id} ${x.name}`, sideWords(x.reason)]))));
       excluded.hidden = false;
     } else {
       excluded.hidden = true;
@@ -1261,6 +1397,8 @@ const tabList = document.querySelector(".tabs");
 const tabs = Array.from(tabList.querySelectorAll('[role="tab"]'));
 
 function showPage(selected, focus) {
+  const current = tabs.find((tab) => !document.getElementById(tab.getAttribute("aria-controls")).hidden);
+  if (current) pageScroll[current.getAttribute("aria-controls")] = window.scrollY;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute("aria-selected", String(active));
@@ -1268,8 +1406,8 @@ function showPage(selected, focus) {
     document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
   }
   for (const node of document.querySelectorAll(".is-target")) node.classList.remove("is-target");
-  if (focus !== false) selected.focus();
-  window.scrollTo(0, 0);
+  if (focus !== false) selected.focus({ preventScroll: true });
+  window.scrollTo(0, current === selected ? window.scrollY : pageScroll[selected.getAttribute("aria-controls")] || 0);
   if (selected.id === "tab-algo") openAlgo();
 }
 
@@ -1297,6 +1435,11 @@ tabList.addEventListener("keydown", (event) => {
 
 async function start() {
   recBase.value = inputTime(new Date());
+  if (location.protocol === "file:" || !worker) {
+    document.getElementById("file-warning").hidden = false;
+    setStatus("로컬 서버로 열어야 합니다 (예: python -m http.server 8000 --directory ui)");
+    return;
+  }
   document.getElementById("task-units").value = "1";
   setDeadlineDefault(true);
   renderValueChoices();
@@ -1312,6 +1455,7 @@ async function start() {
     return;
   }
   const [aiCsv, typesCsv, profilesCsv, tasksCsv] = texts;
+  data.csv = { ai: aiCsv, types: typesCsv, profiles: profilesCsv };
   let load;
   try {
     load = await engineCall("web_load", aiCsv, typesCsv, profilesCsv);
@@ -1328,6 +1472,8 @@ async function start() {
   data.profiles = load.profiles;
   data.exampleTasks = parseCSV(tasksCsv).records;
   for (const ai of data.ai) rec.quota.set(ai.id, { s: "", l: "", sr: "", lr: "", off: false });
+  loadRec();
+  setDeadlineDefault(true);
   document.getElementById("help-units").textContent = ` (${data.types.map((t) => `${t.name} = ${t.unit}`).join(", ")})`;
   renderRecAi();
   renderTypeChoices();
@@ -1350,6 +1496,7 @@ document.getElementById("task-deadline").addEventListener("input", (event) => {
 });
 document.getElementById("fill-max").addEventListener("click", fillMax);
 document.getElementById("fill-demo").addEventListener("click", fillDemo);
+document.getElementById("reset-inputs").addEventListener("click", resetInputs);
 document.getElementById("load-example").addEventListener("click", loadExample);
 document.getElementById("task-form").addEventListener("submit", submitTask);
 document.getElementById("rec-run").addEventListener("click", runRec);

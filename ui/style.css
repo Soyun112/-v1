@@ -733,3 +733,15 @@ pre, code, .explain-text { font-family: var(--mono); }
 .filter-bar .choice-button { margin-left: auto; }
 .row-button { white-space: nowrap; }
 :root { --mono: "Nanum Gothic Coding", "D2Coding", "NanumGothicCoding", "IBM Plex Mono", Consolas, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", monospace; }
+@font-face { font-family: "Nanum Gothic Coding"; src: url("fonts/NanumGothicCoding-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Nanum Gothic Coding"; src: url("fonts/NanumGothicCoding-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+.cell-note { color: var(--muted); font-weight: 650; }
+.rec-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .9rem; }
+.file-warning { margin: 0 0 1rem; }
+.algo-term-note { color: var(--muted); font-size: .88rem; }
+.page > .algo-term-note { margin-top: .4rem; }
+.profile-table th, .profile-table td { padding: .55rem .45rem; font-size: .8rem; }
+.profile-table th { white-space: normal; }
+.profile-cell { white-space: normal; min-width: 4.6rem; }
+.profile-cell strong { font-size: .82rem; }
+.profile-table tbody th { white-space: normal; min-width: 6rem; }

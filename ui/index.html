@@ -4,9 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI 과제 배분 | Quota Lab</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&display=swap">
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
 </head>
@@ -51,6 +48,7 @@
 </aside>
 
 <main class="workspace">
+  <p class="stale-banner file-warning" id="file-warning" hidden>로컬 서버로 열어야 합니다 (예: python -m http.server 8000 --directory ui)</p>
 
   <section class="page" id="page-rec" role="tabpanel" aria-labelledby="tab-rec">
     <div class="workbench">
@@ -75,6 +73,11 @@
       </div>
     </div>
 
+    <div class="rec-tools">
+      <button type="button" class="choice-button" id="reset-inputs">입력 초기화</button>
+      <span class="toolbar-note">입력한 남은 양과 과제는 이 브라우저에 자동으로 저장됩니다</span>
+    </div>
+
     <article class="card step-card" id="step-quota">
       <header class="card-head">
         <h3><span class="step-no">1</span>내 AI 남은 양</h3>
@@ -96,7 +99,7 @@
       </header>
       <form class="task-form" id="task-form" novalidate>
         <div class="field">
-          <label for="task-name">작업명</label>
+          <label for="task-name">과제명</label>
           <input type="text" id="task-name" autocomplete="off" aria-describedby="task-name-error">
           <span class="field-error" id="task-name-error" aria-live="polite"></span>
         </div>
@@ -136,7 +139,7 @@
         <table aria-label="과제 목록">
           <thead>
             <tr>
-              <th scope="col">작업명</th>
+              <th scope="col">과제명</th>
               <th scope="col">과목</th>
               <th scope="col">유형</th>
               <th scope="col">단위</th>
@@ -189,6 +192,7 @@
   <section class="page" id="page-algo" role="tabpanel" aria-labelledby="tab-algo" hidden>
     <h2 class="panel-title">알고리즘 보기</h2>
     <p class="algo-input-line" id="algo-input-line" aria-live="polite">불러오는 중입니다</p>
+    <p class="algo-term-note">여기서 작업 = 추천 받기의 과제</p>
     <p class="stale-banner" id="algo-banner" hidden></p>
 
     <details class="card algo-card" id="algo-card" open>
@@ -213,6 +217,7 @@
         <div><dt><code>left</code> / <code>cost</code></dt><dd>남은 양 / 1단위당 소모량</dd></div>
         <div><dt><code>reset</code></dt><dd>재설정 (한도가 다시 차는 시각)</dd></div>
         <div><dt><code>grade</code></dt><dd>등급: 2 추천, 1 가능, 0 불가</dd></div>
+        <div><dt>세션 / 주간</dt><dd>짧은 한도 / 긴 한도 (엔진 설명 글에서는 바꿔 표시)</dd></div>
       </dl>
     </details>
 
@@ -259,7 +264,6 @@
     <article class="card" id="assign-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-assign"></use></svg>AI별 작업 배분</h3>
-        <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>콘솔 저장 파일: <code>result_assign.csv</code></span>
       </header>
       <div class="table-scroll" role="region" aria-label="AI별 작업 배분 표" tabindex="0" hidden>
         <table aria-label="AI별 작업 배분">
@@ -284,7 +288,6 @@
     <article class="card" id="quota-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>AI별 한도 배분 전/후 비교</h3>
-        <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>콘솔 저장 파일: <code>result_quota.csv</code></span>
       </header>
       <div class="table-scroll" role="region" aria-label="AI별 한도 배분 전/후 표" tabindex="0" hidden>
         <table aria-label="AI별 한도 배분 전/후">
@@ -310,7 +313,6 @@
     <article class="card" id="unassigned-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-unassigned"></use></svg>미처리 작업 목록</h3>
-        <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>콘솔 저장 파일: <code>result_unassigned.csv</code></span>
       </header>
       <dl class="metrics" id="reason-metrics" hidden></dl>
       <div class="table-scroll" role="region" aria-label="미처리 작업 목록 표" tabindex="0" hidden>
@@ -373,7 +375,7 @@
       </header>
       <div class="toolbar" role="group" aria-label="실행 시간 측정">
         <button type="button" class="choice-button" data-verify="time" data-engine disabled>실행 시간 측정</button>
-        <span class="toolbar-note">완전 탐색이 오래 걸려 수십 초가 걸릴 수 있습니다</span>
+        <span class="toolbar-note">약 20초 걸림 (완전 탐색이 오래 걸립니다)</span>
       </div>
       <p class="run-state" id="verify-state" aria-live="polite">무작위 비교·동률·반례·DP는 알고리즘 보기를 처음 열 때 한 번 자동으로 실행됩니다</p>
     </article>
@@ -393,7 +395,6 @@
     <article class="card" id="verify-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-tasks"></use></svg>테스트별 결과</h3>
-        <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>콘솔 저장 파일: <code>result_verify.csv</code></span>
       </header>
       <div class="toolbar filter-bar" hidden><span class="toolbar-note"></span><button type="button" class="choice-button"></button></div>
       <div class="table-scroll" role="region" aria-label="테스트별 결과 표" tabindex="0" hidden>
@@ -488,7 +489,6 @@
     <article class="card" id="dp-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-layers"></use></svg>DP 비교 (유계 배낭)</h3>
-        <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>콘솔 저장 파일: <code>result_dp.csv</code></span>
       </header>
       <dl class="metrics" id="dp-metrics" hidden></dl>
       <div class="toolbar filter-bar" hidden><span class="toolbar-note"></span><button type="button" class="choice-button"></button></div>
@@ -527,7 +527,6 @@
     <article class="card" id="time-card">
       <header class="card-head">
         <h3><svg class="icon" aria-hidden="true"><use href="#i-bars"></use></svg>실행 시간 측정</h3>
-        <span class="file-tag"><svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>콘솔 저장 파일: <code>result_time.csv</code></span>
       </header>
       <div class="table-scroll" role="region" aria-label="실행 시간 표" tabindex="0" hidden>
         <table aria-label="실행 시간">
