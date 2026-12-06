@@ -782,3 +782,24 @@ pre, code, .explain-text { font-family: var(--mono); }
 .profile-cell { white-space: normal; min-width: 4.6rem; }
 .profile-cell strong { font-size: .82rem; }
 .profile-table tbody th { white-space: normal; min-width: 6rem; }
+
+/* Optional AI card filtering, quick result stats, collapsible verification */
+.quota-filter { display:flex; align-items:center; gap:.55rem; margin:.75rem 0 1rem; font-weight:600; font-size:.92rem; cursor:pointer; flex-wrap:wrap; }
+.quota-filter input { width:1.1rem; height:1.1rem; accent-color:#2563eb; }
+.quota-filter small { color:#667085; font-size:.8rem; font-weight:400; }
+.rec-ai-grid.hide-off .rec-ai.is-off { display:none; }
+.rec-summary-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.75rem; margin:1rem 0 .45rem; }
+.rec-stat { border:1px solid #e1e7ef; border-radius:12px; background:#f7fafc; padding:1rem; display:flex; flex-direction:column; gap:.4rem; }
+.rec-stat span { font-size:.86rem; color:#475467; }
+.rec-stat strong { font-size:1.65rem; line-height:1.25; font-weight:800; color:#1d2939; }
+.rec-stat-score { background:#ecf5ff; border-color:#b6d9ff; }
+.rec-stat-score strong { color:#1554ad; }
+.rec-score-help { font-size:.86rem; color:#596579; margin:.15rem 0 .8rem; }
+.algo-verification-fold { border:1px solid #dce4ed; border-radius:16px; padding:0 1rem 1rem; margin:1.5rem 0; background:#fff; }
+.algo-verification-fold > summary { cursor:pointer; display:flex; flex-direction:column; gap:.3rem; padding:1rem .15rem; list-style:none; font-weight:750; font-size:1.12rem; }
+.algo-verification-fold > summary::-webkit-details-marker { display:none; }
+.algo-verification-fold > summary::before { content:"▸"; display:inline-block; margin-right:.45rem; }
+.algo-verification-fold[open] > summary::before { content:"▾"; }
+.algo-verification-fold > summary small { color:#667085; font-weight:400; font-size:.85rem; }
+.algo-verification-fold > .section-title { margin-top:.4rem; }
+@media (max-width:760px) { .rec-summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .rec-stat { padding:.8rem; } .rec-stat strong { font-size:1.4rem; } }

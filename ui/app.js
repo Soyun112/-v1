@@ -572,6 +572,7 @@ function buildRecAiCard(ai) {
 function renderRecAi() {
   const box = document.getElementById("rec-ai-list");
   box.replaceChildren(...data.ai.map(buildRecAiCard));
+  box.classList.toggle("hide-off", document.getElementById("hide-unused-ai").checked);
 }
 
 // 예시 남은 양: main.c DEMO_QUOTA 값(web_load의 demoS/demoL)으로 채우고 재설정·안 씀은 비움
@@ -974,8 +975,11 @@ function renderRecResult() {
     card.append(why);
     return card;
   }));
-  document.getElementById("rec-summary").textContent =
-    `과제 ${groups.length}개 중 전부 맡김 ${full}개, 일부만 맡김 ${part}개, 맡기지 못함 ${none}개 · 총가치 ${r.total} (기준 시각 ${r.now})`;
+  document.getElementById("rec-stat-full").textContent = `${full}개`;
+  document.getElementById("rec-stat-part").textContent = `${part}개`;
+  document.getElementById("rec-stat-none").textContent = `${none}개`;
+  document.getElementById("rec-stat-score").textContent = `${r.total}점`;
+  document.getElementById("rec-summary").textContent = `전체 과제 ${groups.length}개 · 기준 시각 ${r.now}`;
   renderRecBars(r, input);
   document.getElementById("rec-stale").hidden = true;
   const box = document.getElementById("rec-results");
@@ -1053,7 +1057,9 @@ async function engineRun(input) {
 
 // 엔진 설명 글의 "세션/주간"을 화면 용어 "짧은/긴 한도"로 바꿔 표시 (엔진 출력 자체는 그대로)
 function sideWords(text) {
-  return String(text).replace(/세션/g, "짧은 한도").replace(/주간/g, "긴 한도");
+  let value = String(text).replace(/세션/g, "짧은 한도").replace(/주간/g, "긴 한도");
+  for (const ai of data.ai) value = value.replace(new RegExp(`\\b${ai.id}\\b`, "g"), aiName(ai.id));
+  return value.replace(/\bgrade\b/g, "추천 등급").replace(/\bcost\b/g, "소모량");
 }
 
 // 시나리오 비교 표 한 줄 요약
@@ -1645,6 +1651,9 @@ recBase.addEventListener("input", () => {
 });
 document.getElementById("task-deadline").addEventListener("input", (event) => {
   event.target.dataset.touched = "1";
+});
+document.getElementById("hide-unused-ai").addEventListener("change", (event) => {
+  document.getElementById("rec-ai-list").classList.toggle("hide-off", event.target.checked);
 });
 document.getElementById("fill-max").addEventListener("click", fillMax);
 document.getElementById("fill-demo").addEventListener("click", fillDemo);

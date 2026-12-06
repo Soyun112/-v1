@@ -97,7 +97,8 @@
           <button type="button" class="choice-button" id="fill-max">모두 가득 찬 상태로 채우기</button>
         </div>
       </header>
-      <p class="step-intro">각 AI 화면에 보이는 남은 양을 넣으세요. 쓰지 않는 AI는 '이 AI 안 씀'을 체크하세요.</p>
+      <p class="step-intro">각 AI 화면에 보이는 남은 양을 넣으세요. 모델 정보와 재설정 시각은 AI 카드의 ‘자세히’에서 확인할 수 있습니다.</p>
+      <label class="quota-filter"><input type="checkbox" id="hide-unused-ai"> 사용하지 않는 AI 카드 숨기기 <small>(언제든 다시 표시할 수 있어요)</small></label>
       <div class="rec-ai-grid" id="rec-ai-list">
         <div class="empty"><p>고정 데이터를 불러오는 중입니다</p></div>
       </div>
@@ -126,7 +127,7 @@
           <span class="field-error" id="task-type-error" aria-live="polite"></span>
         </div>
         <div class="field">
-          <label for="task-units">단위 수 (1~20)</label>
+          <label for="task-units">작업량 (1~20단위)</label>
           <input type="number" id="task-units" min="1" max="20" step="1" inputmode="numeric" aria-describedby="task-units-hint task-units-error">
           <span class="field-hint unit-hint" id="task-units-hint">유형을 고르면 1단위 기준이 보입니다</span>
           <span class="field-error" id="task-units-error" aria-live="polite"></span>
@@ -182,6 +183,13 @@
       </div>
       <div class="rec-results" id="rec-results" hidden>
         <p class="stale-banner" id="rec-stale" hidden>입력이 바뀌었어요. 추천 받기를 다시 누르세요</p>
+        <div class="rec-summary-grid" id="rec-summary-grid" aria-label="추천 결과 요약">
+          <div class="rec-stat"><span>전부 배정</span><strong id="rec-stat-full">0개</strong></div>
+          <div class="rec-stat"><span>일부 배정</span><strong id="rec-stat-part">0개</strong></div>
+          <div class="rec-stat"><span>배정 불가</span><strong id="rec-stat-none">0개</strong></div>
+          <div class="rec-stat rec-stat-score"><span>추천 점수</span><strong id="rec-stat-score">0점</strong></div>
+        </div>
+        <p class="rec-score-help">추천 점수 = 각 과제의 중요도 × 실제 배정된 작업량(단위)의 합계</p>
         <p class="rec-summary" id="rec-summary"></p>
         <div class="rec-result-list" id="rec-result-list"></div>
         <h4 class="sub-title">추천대로 하면 남는 양</h4>
@@ -194,8 +202,8 @@
     <details class="card help-card">
       <summary class="card-head"><h3><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>용어 도움말</h3></summary>
       <dl class="help-list" id="help-list">
-        <div><dt>단위</dt><dd>과제 크기를 세는 기준입니다. 유형마다 1단위가 다릅니다<span id="help-units"></span>. 한 과제는 1~20단위이고, AI에는 단위 단위로 나눠 맡깁니다.</dd></div>
-        <div><dt>중요도</dt><dd>1~5, 5가 가장 중요합니다. 1단위당 가치라서 단위 수 × 중요도가 그 과제의 가치이고, 추천은 맡긴 가치의 합(총가치)이 커지도록 고릅니다.</dd></div>
+        <div><dt>작업량(단위)</dt><dd>과제 크기를 세는 기준입니다. 유형마다 1단위가 다릅니다<span id="help-units"></span>. 한 과제는 1~20단위이고, AI에는 단위 단위로 나눠 맡깁니다.</dd></div>
+        <div><dt>중요도</dt><dd>1~5, 5가 가장 중요합니다. 1단위당 가치라서 단위 수 × 중요도가 그 과제의 가치이고, 추천은 맡긴 가치의 합(추천 점수)이 커지도록 고릅니다.</dd></div>
         <div><dt>마감 임박 (먼저 하세요)</dt><dd>맡길 수 있는 AI들의 한도가 다시 차는 시각보다 마감이 먼저 오는 과제입니다. 기다려도 한도가 늘지 않으므로 이런 과제를 먼저 배정합니다.</dd></div>
         <div><dt>짧은 한도 / 긴 한도</dt><dd>AI마다 사용량이 다시 차는 주기가 다른 한도가 한두 개 있습니다. 예: Claude 유료는 5시간마다 차는 짧은 한도와 매주 차는 긴 한도. 둘 다 있는 AI는 두 한도가 모두 남아 있어야 맡길 수 있습니다.</dd></div>
         <div><dt>측정 방식 (%, 회, 크레딧)</dt><dd>남은 양은 그 서비스 화면에 보이는 단위 그대로 넣습니다. %는 남은 비율(사용률이 30%면 70), 회는 남은 질문 횟수(정수), 크레딧은 남은 크레딧입니다.</dd></div>
@@ -385,6 +393,9 @@
       <div id="scenario-compare" hidden></div>
     </article>
 
+    <!-- 상세 검증: 알고리즘 요약과 분리 -->
+    <details class="algo-verification-fold" id="algo-verification-fold">
+      <summary><span>상세 검증 보기</span><small>완전탐색 비교 · 반례 · DP · 실행 시간 · 콘솔 출력</small></summary>
     <!-- 검증: main.c 내부 사례, 처음 열 때 자동 실행 (실행 시간 측정만 버튼) -->
     <h2 class="panel-title section-title">검증</h2>
     <p class="verify-intro">검증은 main.c가 만든 내부 사례로 돌아가며 입력과 무관합니다. (기본 모드의 AI 버튼만 위에서 보고 있는 입력을 씁니다.)</p>
@@ -619,6 +630,7 @@
         <p>검증을 실행하면 콘솔과 같은 출력이 여기에 표시됩니다</p>
       </div>
     </article>
+    </details>
   </section>
 </main>
 </div>
