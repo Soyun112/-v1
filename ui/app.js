@@ -1085,7 +1085,7 @@ function showRecInAlgo() {
   setBusy(0);
 }
 
-// 알고리즘 보기 위쪽: 보는 입력 한 줄과 안내 문구
+// 알고리즘 보기 위쪽: 예시 입력 한 줄과 안내 문구
 function renderAlgoHeader() {
   const line = document.getElementById("algo-input-line");
   const banner = document.getElementById("algo-banner");
@@ -1095,8 +1095,8 @@ function renderAlgoHeader() {
     banner.hidden = true;
     return;
   }
-  if (input.label === "rec") line.textContent = `보는 입력: 추천 받기 (기준 시각 ${algo.last.now}, 과제 ${input.tasks.length}개)`;
-  else line.textContent = `보는 입력: ${input.label === "demo" ? "시연 시나리오" : "최대치 비교"} (기준 시각 ${algo.last.now}, ${input.label === "demo" ? "데모 값" : "전부 최대치"}, 예시 작업 ${input.tasks.length}개)`;
+  if (input.label === "rec") line.textContent = `예시 입력: 추천 받기 (기준 시각 ${algo.last.now}, 과제 ${input.tasks.length}개)`;
+  else line.textContent = `예시 입력: ${input.label === "demo" ? "시연 시나리오" : "최대치 비교"} (기준 시각 ${algo.last.now}, ${input.label === "demo" ? "데모 값" : "전부 최대치"}, 예시 작업 ${input.tasks.length}개)`;
   let message = "";
   // 추천 받기 입력이 결과 뒤에 바뀜 / 추천 전이라 시연을 보여 줌
   if (input.label === "rec" && rec.stale) message = "추천 받기 입력이 바뀌었어요. 추천 받기를 다시 누르면 여기도 갱신돼요";

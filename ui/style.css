@@ -753,7 +753,7 @@ pre, code, .explain-text { font-family: var(--mono); }
 .page .card, .page tr, .page h2 { scroll-margin-top: 1rem; }
 .local-mode span { line-height: 1.45; }
 .head-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
-/* 알고리즘 보기의 보는 입력 한 줄 */
+/* 알고리즘 보기의 예시 입력 한 줄 */
 .algo-input-line { padding: .7rem 1rem; border: 1px solid #c3cdb9; border-radius: 8px; background: #eaf0dd; color: #213e30; font-weight: 650; }
 .page > .stale-banner { margin: 0; }
 /* 100% 미만 달성률·위반은 빨간 글자 (주황은 쓰지 않음) */
