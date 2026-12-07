@@ -751,7 +751,7 @@ function submitTask(event) {
     [nameInput, "task-name-error", !name ? "과제명을 입력하세요." : byteLength(name) > NAME_BYTES ? `너무 깁니다 (최대 ${NAME_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
     [subjectInput, "task-subject-error", !subject ? "과목을 입력하세요." : byteLength(subject) > SUBJECT_BYTES ? `너무 깁니다 (최대 ${SUBJECT_BYTES}바이트, 한글 1자 = 3바이트).` : ""],
     [document.getElementById("task-type"), "task-type-error", rec.form.type ? "" : "유형을 고르세요."],
-    [unitsInput, "task-units-error", unitsInput.value === "" ? "단위 수를 입력하세요." : !Number.isInteger(units) || units < 1 || units > MAX_UNITS ? `1~${MAX_UNITS} 사이 정수로 입력하세요.` : ""],
+    [unitsInput, "task-units-error", unitsInput.value === "" ? "작업량을 입력하세요." : !Number.isInteger(units) || units < 1 || units > MAX_UNITS ? `1~${MAX_UNITS} 사이 정수로 입력하세요.` : ""],
     [document.getElementById("task-value"), "task-value-error", rec.form.value ? "" : "중요도를 고르세요."],
     [deadlineInput, "task-deadline-error", !deadline ? "마감 날짜와 시각을 입력하세요." : base && deadline <= base ? "기준 시각보다 뒤여야 합니다." : ""]
   ];
@@ -1058,8 +1058,27 @@ async function engineRun(input) {
 // 엔진 설명 글의 "세션/주간"을 화면 용어 "짧은/긴 한도"로 바꿔 표시 (엔진 출력 자체는 그대로)
 function sideWords(text) {
   let value = String(text).replace(/세션/g, "짧은 한도").replace(/주간/g, "긴 한도");
-  for (const ai of data.ai) value = value.replace(new RegExp(`\\b${ai.id}\\b`, "g"), aiName(ai.id));
+  // AI id → 이름: 뒤따르는 공백까지 함께 바꿔 원래 칸 너비(id + 공백)를 유지, 넘치면 공백 1칸만 남김
+  for (const ai of data.ai) {
+    const name = aiName(ai.id);
+    value = value.replace(new RegExp(`\\b${ai.id}\\b( *)`, "g"), (match, pad) => {
+      if (!pad) return name;
+      return name + " ".repeat(Math.max(1, match.length - textWidth(name)));
+    });
+  }
   return value.replace(/\bgrade\b/g, "추천 등급").replace(/\bcost\b/g, "소모량");
+}
+
+// 고정폭 글꼴에서 보이는 너비: 한글 등 전각 문자는 2칸 (main.c charWidth와 같은 범위)
+function textWidth(text) {
+  let w = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    const wide = (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xff00 && cp <= 0xff60) || cp >= 0x1f300;
+    w += wide ? 2 : 1;
+  }
+  return w;
 }
 
 // 시나리오 비교 표 한 줄 요약
@@ -1165,7 +1184,7 @@ async function runAlgo() {
     }
     algo.last = r;
     algo.compare[input.label] = compareOf(r);
-    stateEl.textContent = `${SCENARIO_NAMES[input.label]}으로 바꿨습니다 · 총가치 ${r.total}`;
+    stateEl.textContent = `${SCENARIO_NAMES[input.label]}으로 바꿨습니다 · 추천 점수 ${r.total}점`;
     renderAlgoRun();
     renderAlgoHeader();
     ok = true;
@@ -1186,7 +1205,7 @@ function renderCompare() {
     return;
   }
   box.replaceChildren(el("p", "table-note", "지금까지 본 입력의 결과 비교"),
-    simpleTable("시나리오 비교", ["시나리오", "기준 시각", "총가치", "배분 작업 수", "미처리 작업 수", "사용 AI 수", "사용 AI"],
+    simpleTable("시나리오 비교", ["시나리오", "기준 시각", "추천 점수", "배분 작업 수", "미처리 작업 수", "사용 AI 수", "사용 AI"],
       keys.map((key) => {
         const c = algo.compare[key];
         return row([SCENARIO_NAMES[key], c.now, c.total, String(c.assigned), String(c.unassigned), String(c.aiUsed), c.ais.join(", ")]);
@@ -1199,7 +1218,7 @@ function renderAlgoRun() {
   const r = algo.last;
   const summaryParts = cardParts(document.getElementById("run-summary-card"));
   fillMetrics(summaryParts.metrics, [
-    ["총가치", r.total],
+    ["추천 점수", `${r.total}점`],
     ["배분 작업 수", String(r.assignedTasks)],
     ["미처리 작업 수", String(r.unassignedTasks), r.unassignedTasks > 0],
     ["사용 AI 수", String(r.aiUsed)],
@@ -1669,7 +1688,7 @@ for (const label of ["demo", "max"]) {
 }
 document.getElementById("scenario-rec").addEventListener("click", () => {
   showRecInAlgo();
-  document.getElementById("algo-state").textContent = `추천 받기 입력으로 돌아왔습니다 · 총가치 ${rec.last.total}`;
+  document.getElementById("algo-state").textContent = `추천 받기 입력으로 돌아왔습니다 · 추천 점수 ${rec.last.total}점`;
 });
 document.getElementById("verify-control-card").addEventListener("click", (event) => {
   const button = event.target.closest("[data-verify]");
